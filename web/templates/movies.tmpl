@@ -1,0 +1,82 @@
+{{define "movies.content"}}
+<div class="card">
+    <h2>Library Overview</h2>
+    {{if .Message}}
+    <p class="muted">{{.Message}}</p>
+    {{end}}
+    {{if .MetadataConfigured}}
+    <p class="muted">Adult titles flagged: {{.AdultCount}}</p>
+    {{else}}
+    <p class="muted">Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
+    {{end}}
+</div>
+
+{{if .Movies}}
+<div class="card">
+    <h2>Indexed Movies</h2>
+    <div style="overflow-x:auto;">
+        <table>
+            <thead>
+                <tr>
+                    <th>Title</th>
+                    <th>Year</th>
+                    <th>Status</th>
+                    <th>Source</th>
+                    <th>Genres</th>
+                    <th>Warnings</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{range .Movies}}
+                <tr>
+                    <td>
+                        <div>{{.Title}}</div>
+                        {{if .ImdbID}}<div class="muted">IMDB: {{.ImdbID}}</div>{{end}}
+                        {{if gt .TmdbID 0}}<div class="muted">TMDB: {{.TmdbID}}</div>{{end}}
+                    </td>
+                    <td>{{if gt .Year 0}}{{.Year}}{{else}}—{{end}}</td>
+                    <td>
+                        {{if .Adult}}
+                        <span class="badge error">Adult</span>
+                        {{else}}
+                        <span class="badge success">Clean</span>
+                        {{end}}
+                    </td>
+                    <td>
+                        {{if .Adult}}
+                            {{if .Source}}
+                                <span class="muted">{{.Source}}</span>
+                                <div>{{.Reason}}</div>
+                            {{else}}
+                                <span class="muted">Detected</span>
+                            {{end}}
+                        {{else}}
+                            {{if .Source}}
+                                <span class="muted">{{.Source}}</span>
+                            {{else}}
+                                <span class="muted">—</span>
+                            {{end}}
+                        {{end}}
+                    </td>
+                    <td>
+                        <div class="pill-list">
+                            {{range .Genres}}<span class="pill">{{.}}</span>{{else}}<span class="muted">—</span>{{end}}
+                        </div>
+                    </td>
+                    <td>
+                        {{if .Warnings}}
+                        <div class="warnings">
+                            {{range .Warnings}}<span>⚠ {{.}}</span>{{end}}
+                        </div>
+                        {{else}}
+                        <span class="muted">None</span>
+                        {{end}}
+                    </td>
+                </tr>
+                {{end}}
+            </tbody>
+        </table>
+    </div>
+</div>
+{{end}}
+{{end}}

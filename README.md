@@ -17,3 +17,18 @@ YML
 cd /mnt/user/appdata/uplink-go
 docker compose pull
 docker compose up -d
+
+## Configuration
+
+The UI exposes a **Settings** screen where you can provide the credentials needed
+to talk to Radarr and the metadata services used to flag adult content.
+
+* **Radarr URL** – e.g. `http://localhost:7878`
+* **Radarr API Key** – copy from Radarr → Settings → General.
+* **TMDB API Key** – required to read the `adult` flag from The Movie Database.
+* **OMDb API Key** – optional fallback that relies on IMDB metadata.
+
+After saving, uplink-go immediately pings Radarr and displays a confirmation so
+you know the integration is working. The **Library** page pulls the movie index
+from Radarr, checks each title against TMDB/IMDB and surfaces anything that is
+flagged as pornography or adult material.
