@@ -2,24 +2,19 @@ package main
 
 import (
 	"log"
-	"os"
 
-	"github.com/dsrtusr88/uplink-go/internal/config"
 	"github.com/dsrtusr88/uplink-go/internal/httpserver"
-	"github.com/dsrtusr88/uplink-go/internal/radarr"
 )
 
 func main() {
-	// config file location (writable in container)
-	cfgPath := "/data/config.yaml"
-	if v := os.Getenv("UPLINK_CONFIG"); v != "" {
-		cfgPath = v
+	// Server now self-initializes (loads config, builds Radarr client, etc.)
+	srv, err := httpserver.New()
+	if err != nil {
+		log.Fatalf("init http server: %v", err)
 	}
 
-	cfg := config.Load(cfgPath) // safe even if file absent
-	rClient := radarr.NewClient(cfg.Radarr.URL, cfg.Radarr.APIKey)
-
-	srv := httpserver.New(cfg, rClient, cfgPath)
-	log.Printf("uplink-go listening on :5055")
-	log.Fatal(srv.Listen(":5055"))
+	// Start serving (uses internal address/port from config or defaults).
+	if err := srv.Start(); err != nil {
+		log.Fatalf("serve: %v", err)
+	}
 }
