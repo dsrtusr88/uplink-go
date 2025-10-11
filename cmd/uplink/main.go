@@ -9,13 +9,16 @@ import (
 )
 
 func main() {
-	// httpserver.New likely returns something that implements http.Handler.
-	srv := httpserver.New()
+	// New returns (something, error) — capture both.
+	srv, err := httpserver.New()
+	if err != nil {
+		log.Fatalf("init http server: %v", err)
+	}
 
 	addr := ":" + getenv("PORT", "8080")
 	log.Printf("listening on %s", addr)
 
-	// Use the standard library server.
+	// Serve using the standard library. This works if srv implements http.Handler.
 	if err := http.ListenAndServe(addr, srv); err != nil {
 		log.Fatalf("http serve: %v", err)
 	}
