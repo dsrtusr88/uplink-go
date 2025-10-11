@@ -1,25 +1,38 @@
+# syntax=docker/dockerfile:1
+
+############################
 # Build stage
+############################
 FROM golang:1.22-alpine AS build
 WORKDIR /app
 
-# 1) Copy only go.mod first (cacheable)
-COPY go.mod ./
+# Needed for fetching modules from VCS
+RUN apk add --no-cache git
 
-# 2) Create an empty go.sum to please older go versions when tidying
-RUN touch go.sum
+# Prime module cache (faster builds on CI)
+COPY go.mod go.sum ./
+RUN go mod download
 
-# 3) Copy the rest of the source (now all imports are visible)
+# Copy the rest (includes templates embedded via //go:embed)
 COPY . .
 
-# 4) Tidy modules to generate go.sum (pull chi, etc.)
-RUN go mod tidy
+# Build a static binary
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -o /bin/uplink ./cmd/uplink
 
-# 5) Build static binary
-RUN CGO_ENABLED=0 go build -o /bin/uplink ./cmd/uplink
-
+############################
 # Runtime stage (tiny, no shell)
+############################
 FROM gcr.io/distroless/static:nonroot
+
+# Writable working dir for /data/config.yaml
+WORKDIR /data
+
+# Copy binary from build stage
 COPY --from=build /bin/uplink /bin/uplink
-USER nonroot:nonroot
+
+# App port
 EXPOSE 5055
+
+USER nonroot:nonroot
 ENTRYPOINT ["/bin/uplink"]
