@@ -1,26 +1,10 @@
 {{define "content"}}
 <h2>Settings</h2>
-
-{{if .Saved}}<div class="panel">Saved.</div>{{end}}
-
 <form method="post" action="/settings">
-  <div>
-    <label>Radarr URL</label><br/>
-    <input name="radarr_url" value="{{.Cfg.RadarrURL}}" placeholder="http://127.0.0.1:7878" style="width:420px;padding:6px">
-  </div>
-  <div style="margin-top:8px">
-    <label>Radarr API Key</label><br/>
-    <input name="radarr_apikey" value="{{.Cfg.RadarrKey}}" placeholder="paste API key" style="width:420px;padding:6px">
-  </div>
-  <div style="margin-top:12px">
-    <button type="submit" style="padding:8px 12px">Save</button>
-  </div>
+  <label>Radarr URL (e.g., http://192.168.1.10:7878 or http://host.docker.internal:7878)</label>
+  <input type="text" name="radarr_url" value="{{.RadarrURL}}" placeholder="http://192.168.1.10:7878">
+  <label>Radarr API Key</label>
+  <input type="text" name="radarr_api_key" value="{{.RadarrKey}}" placeholder="xxxxxxxxxxxxxxxxxxxx">
+  <p><button class="btn" type="submit">Save</button></p>
 </form>
-
-<ul style="margin-top:16px">
-  <li>Radarr client: {{if .HasRadarr}}ready{{else}}not configured{{end}}</li>
-</ul>
-<p>Tip: You can still set RADARR_URL and RADARR_APIKEY via container env. This form saves to <code>/data/config.yaml</code> and overrides env values.</p>
 {{end}}
-
-{{define "settings"}}{{template "base" .}}{{end}}
