@@ -1,0 +1,21 @@
+{{define "content"}}
+<h2>Movies</h2>
+{{if not .HasRadarr}}
+<div class="panel warn">Radarr not configured. Set RADARR_URL and RADARR_APIKEY, then redeploy.</div>
+{{else if .Err}}
+<div class="panel bad">Error fetching from Radarr: {{.Err}}</div>
+{{end}}
+<table class="grid">
+  <tr><th>ID</th><th>Title</th><th>Year</th><th>Has File</th><th>IMDB</th><th>TMDB</th></tr>
+  {{range .Rows}}
+  <tr>
+    <td>{{.id}}</td>
+    <td>{{.title}}</td>
+    <td>{{.year}}</td>
+    <td>{{.hasFile}}</td>
+    <td>{{.imdb}}</td>
+    <td>{{.tmdb}}</td>
+  </tr>
+  {{end}}
+</table>
+{{end}}
