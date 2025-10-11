@@ -1,7 +1,6 @@
 package httpserver
 
 import (
-	"html/template"
 	"net/http"
 )
 
@@ -51,7 +50,6 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// TODO: replace with real call once the Radarr client exposes it.
-	// For now, render an empty list with a friendly message so the build succeeds.
 	d.Message = "Connected to Radarr. (Movie listing not implemented yet.)"
 
 	if err := s.executeTemplate(w, "movies.tmpl", d); err != nil {
@@ -110,9 +108,3 @@ func (s *Server) executeTemplate(w http.ResponseWriter, name string, data any) e
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	return s.tpl.ExecuteTemplate(w, name, data)
 }
-
-// If you need to embed a base layout, make sure your *.tmpl files use:
-//   {{define "content"}} ... {{end}}
-// and that layout.tmpl calls {{template "content" .}}.
-// All templates are parsed together in server.go (ParseGlob).
-var _ = template.HTML // keep html/template imported even if not referenced elsewhere
