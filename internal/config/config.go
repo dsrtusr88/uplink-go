@@ -1,17 +1,21 @@
 package config
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
-
-	"gopkg.in/yaml.v3"
+	"strings"
 )
 
 // Config holds persistent app settings.
 type Config struct {
 	RadarrURL string `yaml:"radarr_url"`
 	RadarrKey string `yaml:"radarr_apikey"`
+	TMDBKey   string `yaml:"tmdb_apikey"`
+	OMDBKey   string `yaml:"omdb_apikey"`
 }
 
 // Path where we store the YAML file.
@@ -29,6 +33,8 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		RadarrURL: os.Getenv("RADARR_URL"),
 		RadarrKey: os.Getenv("RADARR_APIKEY"),
+		TMDBKey:   os.Getenv("TMDB_APIKEY"),
+		OMDBKey:   os.Getenv("OMDB_APIKEY"),
 	}
 
 	p, err := path()
@@ -46,7 +52,7 @@ func Load() (*Config, error) {
 	}
 
 	if len(b) > 0 {
-		if err := yaml.Unmarshal(b, cfg); err != nil {
+		if err := parseConfig(b, cfg); err != nil {
 			return nil, err
 		}
 	}
@@ -59,9 +65,53 @@ func (c *Config) Save() error {
 	if err != nil {
 		return err
 	}
-	out, err := yaml.Marshal(c)
-	if err != nil {
+	buf := &bytes.Buffer{}
+	writer := bufio.NewWriter(buf)
+	lines := []string{
+		fmt.Sprintf("radarr_url: %s", strings.TrimSpace(c.RadarrURL)),
+		fmt.Sprintf("radarr_apikey: %s", strings.TrimSpace(c.RadarrKey)),
+	}
+	if c.TMDBKey != "" {
+		lines = append(lines, fmt.Sprintf("tmdb_apikey: %s", strings.TrimSpace(c.TMDBKey)))
+	}
+	if c.OMDBKey != "" {
+		lines = append(lines, fmt.Sprintf("omdb_apikey: %s", strings.TrimSpace(c.OMDBKey)))
+	}
+	for _, line := range lines {
+		if _, err := writer.WriteString(line + "\n"); err != nil {
+			return err
+		}
+	}
+	if err := writer.Flush(); err != nil {
 		return err
 	}
-	return os.WriteFile(p, out, 0o644)
+	return os.WriteFile(p, buf.Bytes(), 0o644)
+}
+
+func parseConfig(data []byte, cfg *Config) error {
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		parts := strings.SplitN(line, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		key := strings.TrimSpace(parts[0])
+		value := strings.TrimSpace(parts[1])
+		value = strings.Trim(value, "\"'")
+		switch strings.ToLower(key) {
+		case "radarr_url":
+			cfg.RadarrURL = value
+		case "radarr_apikey":
+			cfg.RadarrKey = value
+		case "tmdb_apikey":
+			cfg.TMDBKey = value
+		case "omdb_apikey":
+			cfg.OMDBKey = value
+		}
+	}
+	return scanner.Err()
 }
