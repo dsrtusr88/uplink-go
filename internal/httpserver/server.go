@@ -1,111 +1,121 @@
 package httpserver
 
 import (
-	"encoding/json"
 	"html/template"
 	"log"
 	"net/http"
-	"path"
-	"strings"
-	"sync"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/dsrtusr88/uplink-go/internal/config"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
-	"github.com/go-chi/chi/v5"
 )
 
+// Server owns the router, templates, config and optional Radarr client.
 type Server struct {
-	cfgPath string
-	cfg     *config.Config
-	radarr  *radarr.Client
-	tmpl    *template.Template
-	mu      sync.RWMutex
+	r   *chi.Mux
+	tpl *template.Template
+	cfg *config.Config
+	rad *radarr.Client
 }
 
-func New(cfg *config.Config, r *radarr.Client, cfgPath string) *Server {
-	tmpl := template.Must(template.ParseFS(viewsFS, "views/layout.tmpl", "views/dashboard.tmpl", "views/settings.tmpl"))
-	return &Server{cfg: cfg, radarr: r, cfgPath: cfgPath, tmpl: tmpl}
-}
-
-func (s *Server) Listen(addr string) error {
-	r := chi.NewRouter()
-
-	// UI
-	r.Get("/", s.handleDashboard)
-	r.Get("/settings", s.handleSettingsGET)
-	r.Post("/settings", s.handleSettingsPOST)
-
-	// JSON API
-	r.Get("/health", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("OK")) })
-	r.Get("/radarr/ping", s.handlePing)
-	r.Get("/movies", s.handleMovies)
-
-	// static (none for now – keep 404 clean)
-	return http.ListenAndServe(addr, r)
-}
-
-func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(s.cfg.Radarr.URL) == "" || strings.TrimSpace(s.cfg.Radarr.APIKey) == "" {
-		http.Redirect(w, r, "/settings", http.StatusFound)
-		return
-	}
-	data := map[string]any{
-		"Title": "Uplink • Dashboard",
-	}
-	_ = s.tmpl.ExecuteTemplate(w, "layout", data)
-}
-
-func (s *Server) handleSettingsGET(w http.ResponseWriter, r *http.Request) {
-	data := map[string]any{
-		"Title":     "Uplink • Settings",
-		"RadarrURL": s.cfg.Radarr.URL,
-		"RadarrKey": s.cfg.Radarr.APIKey,
-	}
-	_ = s.tmpl.ExecuteTemplate(w, "layout", data)
-}
-
-func (s *Server) handleSettingsPOST(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		http.Error(w, "bad form", 400); return
-	}
-	url := strings.TrimSpace(r.Form.Get("radarr_url"))
-	key := strings.TrimSpace(r.Form.Get("radarr_api_key"))
-
-	s.mu.Lock()
-	s.cfg.Radarr.URL = strings.TrimRight(url, "/")
-	s.cfg.Radarr.APIKey = key
-	err := config.Save(s.cfgPath, s.cfg)
-	s.radarr = radarr.NewClient(s.cfg.Radarr.URL, s.cfg.Radarr.APIKey)
-	s.mu.Unlock()
-
+// New builds a server, loads templates & config, and wires routes.
+func New() (*Server, error) {
+	// Load config (from file/env)
+	cfg, err := config.Load()
 	if err != nil {
-		log.Printf("save config error: %v", err)
-		http.Error(w, "failed to save config", 500)
-		return
+		return nil, err
 	}
-	http.Redirect(w, r, "/", http.StatusFound)
-}
 
-func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
-	status, code, err := s.radarr.Ping()
-	writeJSON(w, codeFrom(code, err), map[string]any{"status": status, "error": errString(err)})
-}
-
-func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
-	if strings.TrimSpace(s.cfg.Radarr.URL) == "" || strings.TrimSpace(s.cfg.Radarr.APIKey) == "" {
-		http.Error(w, "setup required", 400); return
+	// Parse templates: expects tmpl files under web/templates
+	// (layout.tmpl + others like dashboard.tmpl, movies.tmpl, settings.tmpl)
+	tmplDir := filepath.Join("web", "templates")
+	tpl, err := template.ParseGlob(filepath.Join(tmplDir, "*.tmpl"))
+	if err != nil {
+		return nil, err
 	}
-	movies, code, err := s.radarr.Movies()
-	writeJSON(w, codeFrom(code, err), map[string]any{"count": len(movies), "movies": movies, "error": errString(err)})
+
+	s := &Server{
+		r:   chi.NewRouter(),
+		tpl: tpl,
+		cfg: cfg,
+	}
+
+	// If we already have Radarr creds in config, build the client.
+	s.rebuildRadarr()
+
+	// Middleware
+	s.r.Use(middleware.RequestID)
+	s.r.Use(middleware.RealIP)
+	s.r.Use(middleware.Logger)
+	s.r.Use(middleware.Recoverer)
+	s.r.Use(mwNoCache)
+
+	// Routes
+	s.r.Get("/", s.handleDashboard) // GET dashboard
+	s.r.Get("/movies", s.handleMovies)
+
+	// Settings form: GET shows page, POST saves URL/key
+	s.r.Get("/settings", s.handleSettingsGet)
+	s.r.Post("/settings", s.handleSettingsPost)
+
+	// Simple health
+	s.r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
+	return s, nil
 }
 
-func writeJSON(w http.ResponseWriter, code int, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+// Router exposes the chi router so main() can serve it.
+func (s *Server) Router() http.Handler {
+	return s.r
 }
-func codeFrom(c int, err error) int { if err != nil && c == 0 { return 500 }; if c == 0 { return 200 }; return c }
-func errString(err error) string   { if err == nil { return "" }; return err.Error() }
 
-// --- templates embed ---
-type fsLike interface{ Open(name string) (http.File, error); ReadFile(name string) ([]byte, error) }
+// mwNoCache disables client-side caching so UI updates show immediately.
+func mwNoCache(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		w.Header().Set("Surrogate-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// rebuildRadarr (re)creates a Radarr client from current config (if present).
+func (s *Server) rebuildRadarr() {
+	if s.cfg != nil && s.cfg.RadarrURL != "" && s.cfg.RadarrKey != "" {
+		c, err := radarr.NewClient(s.cfg.RadarrURL, s.cfg.RadarrKey)
+		if err != nil {
+			log.Printf("radarr: not configured correctly yet: %v", err)
+			s.rad = nil
+			return
+		}
+		s.rad = c
+	} else {
+		s.rad = nil
+	}
+}
+
+// Optional helper for selecting a port from env (default 5055).
+func Port() string {
+	if p := os.Getenv("PORT"); p != "" {
+		return p
+	}
+	return "5055"
+}
+
+// Optional http.Server builder if you need it in main():
+func HTTPServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              ":" + Port(),
+		Handler:           h,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+}
