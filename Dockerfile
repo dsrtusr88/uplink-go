@@ -6,32 +6,34 @@
 FROM golang:1.22-alpine AS build
 WORKDIR /app
 
-# Needed for fetching modules from VCS
+# Needed for private/public module fetches
 RUN apk add --no-cache git
 
-# Prime module cache (faster builds on CI)
-COPY go.mod go.sum ./
+# Prime module cache (ok even if go.sum is absent)
+COPY go.mod ./
 RUN go mod download
 
-# Copy the rest (includes templates embedded via //go:embed)
+# Bring in source, then tidy to produce go.sum inside the build
 COPY . .
+RUN go mod tidy
 
-# Build a static binary
+# Build static binary
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
-    go build -o /bin/uplink ./cmd/uplink
+    go build -trimpath -ldflags="-s -w" \
+    -o /bin/uplink ./cmd/uplink
 
 ############################
-# Runtime stage (tiny, no shell)
+# Runtime stage (tiny)
 ############################
 FROM gcr.io/distroless/static:nonroot
 
-# Writable working dir for /data/config.yaml
+# Writable dir for app state/config (e.g., /data/config.yaml)
 WORKDIR /data
 
-# Copy binary from build stage
+# Copy binary
 COPY --from=build /bin/uplink /bin/uplink
 
-# App port
+# HTTP port
 EXPOSE 5055
 
 USER nonroot:nonroot
