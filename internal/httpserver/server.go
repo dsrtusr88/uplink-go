@@ -21,7 +21,7 @@ type Server struct {
 }
 
 func New() *Server {
-	cfg := conf.FromEnv()
+	cfg, _ := conf.Load(conf.DefaultPath) // load from file, fallback to env
 	s := &Server{
 		r:   chi.NewRouter(),
 		cfg: cfg,
@@ -44,5 +44,15 @@ func (s *Server) Router() http.Handler { return s.r }
 func (s *Server) routes() {
 	s.r.Get("/", s.handleDashboard)
 	s.r.Get("/movies", s.handleMovies)
-	s.r.Get("/settings", s.handleSettings)
+	s.r.Get("/settings", s.handleSettingsGet)
+	s.r.Post("/settings", s.handleSettingsPost) // <— add POST
+}
+
+// helper to (re)build radarr client after settings change
+func (s *Server) rebuildRadarr() {
+	if s.cfg.RadarrURL != "" && s.cfg.RadarrKey != "" {
+		s.rad = radarr.New(s.cfg.RadarrURL, s.cfg.RadarrKey)
+	} else {
+		s.rad = nil
+	}
 }
