@@ -1,6 +1,8 @@
 {{define "content"}}
-<h2>Uplink</h2>
-<p>Skeleton is running. Next we’ll wire Radarr/Prowlarr/qB and Upload Assistant.</p>
+<h2>Dashboard</h2>
+<p>
+  <a class="btn" href="/radarr/ping">Radarr Ping</a>
+  <a class="btn" href="/movies">List Movies (JSON)</a>
+</p>
+<p>Use the buttons above to verify connectivity. A richer UI comes next.</p>
 {{end}}
-
-{{define "dashboard"}}{{template "base" .}}{{end}}
