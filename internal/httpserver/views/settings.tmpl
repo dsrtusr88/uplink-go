@@ -1,0 +1,9 @@
+{{define "content"}}
+<h2>Settings</h2>
+<ul>
+  <li>RADARR_URL: {{.Cfg.RadarrURL}}</li>
+  <li>RADARR_APIKEY: {{if .Cfg.RadarrKey}}(set){{else}}(missing){{end}}</li>
+  <li>Radarr client: {{if .HasRadarr}}ready{{else}}not configured{{end}}</li>
+</ul>
+<p>Set these via environment variables in your container.</p>
+{{end}}
