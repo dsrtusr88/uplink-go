@@ -3,11 +3,13 @@ package httpserver
 import "net/http"
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	_ = s.tpl.ExecuteTemplate(w, "dashboard.tmpl", map[string]any{"Title": "Uplink"})
+	_ = s.tpl.ExecuteTemplate(w, "dashboard", map[string]any{
+		"Title": "Uplink",
+	})
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
-	_ = s.tpl.ExecuteTemplate(w, "settings.tmpl", map[string]any{
+	_ = s.tpl.ExecuteTemplate(w, "settings", map[string]any{
 		"Title":     "Settings",
 		"Cfg":       s.cfg,
 		"HasRadarr": s.rad != nil,
@@ -27,7 +29,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 			})
 		}
 	}
-	_ = s.tpl.ExecuteTemplate(w, "movies.tmpl", map[string]any{
+	_ = s.tpl.ExecuteTemplate(w, "movies", map[string]any{
 		"Title":     "Movies",
 		"Rows":      rows,
 		"Err":       err,
