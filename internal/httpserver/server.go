@@ -5,6 +5,8 @@ import (
 	"html/template"
 	"net/http"
 
+	"github.com/dsrtusr88/uplink-go/internal/conf"
+	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -12,15 +14,26 @@ import (
 var viewsFS embed.FS
 
 type Server struct {
-	r   *chi.Mux
-	tpl *template.Template
+	r    *chi.Mux
+	tpl  *template.Template
+	cfg  conf.Config
+	rad  *radarr.Client
 }
 
 func New() *Server {
-	s := &Server{r: chi.NewRouter()}
+	cfg := conf.FromEnv()
+	s := &Server{
+		r:   chi.NewRouter(),
+		cfg: cfg,
+	}
+	if cfg.RadarrURL != "" && cfg.RadarrKey != "" {
+		s.rad = radarr.New(cfg.RadarrURL, cfg.RadarrKey)
+	}
 	s.tpl = template.Must(template.ParseFS(viewsFS,
 		"views/layout.tmpl",
 		"views/dashboard.tmpl",
+		"views/movies.tmpl",
+		"views/settings.tmpl",
 	))
 	s.routes()
 	return s
@@ -30,8 +43,6 @@ func (s *Server) Router() http.Handler { return s.r }
 
 func (s *Server) routes() {
 	s.r.Get("/", s.handleDashboard)
-}
-
-func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	_ = s.tpl.ExecuteTemplate(w, "dashboard.tmpl", map[string]any{"Title": "Uplink"})
+	s.r.Get("/movies", s.handleMovies)
+	s.r.Get("/settings", s.handleSettings)
 }
