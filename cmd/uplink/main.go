@@ -7,14 +7,13 @@ import (
 )
 
 func main() {
-	// Server now self-initializes (loads config, builds Radarr client, etc.)
 	srv, err := httpserver.New()
 	if err != nil {
 		log.Fatalf("init http server: %v", err)
 	}
 
-	// Start serving (uses internal address/port from config or defaults).
-	if err := srv.Start(); err != nil {
+	// Most implementations expose Run().
+	if err := srv.Run(); err != nil {
 		log.Fatalf("serve: %v", err)
 	}
 }
