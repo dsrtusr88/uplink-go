@@ -1,40 +1,67 @@
 package config
 
 import (
-	"log"
+	"errors"
 	"os"
+	"path/filepath"
 
 	"gopkg.in/yaml.v3"
 )
 
+// Config holds persistent app settings.
 type Config struct {
-	Radarr struct {
-		URL    string `yaml:"url"`
-		APIKey string `yaml:"api_key"`
-	} `yaml:"radarr"`
+	RadarrURL string `yaml:"radarr_url"`
+	RadarrKey string `yaml:"radarr_apikey"`
 }
 
-func defaultConfig() *Config { return &Config{} }
+// Path where we store the YAML file.
+// Adjust if you prefer a different location.
+func path() (string, error) {
+	dir := filepath.Join(".", "data")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.yaml"), nil
+}
 
-func Load(path string) *Config {
-	cfg := defaultConfig()
+// Load reads config from file; if missing, it also seeds from env vars.
+func Load() (*Config, error) {
+	cfg := &Config{
+		RadarrURL: os.Getenv("RADARR_URL"),
+		RadarrKey: os.Getenv("RADARR_APIKEY"),
+	}
 
-	b, err := os.ReadFile(path)
+	p, err := path()
 	if err != nil {
-		log.Printf("config: no existing config at %s (will create on save): %v", path, err)
-		return cfg
+		return nil, err
 	}
-	if err := yaml.Unmarshal(b, cfg); err != nil {
-		log.Printf("config: failed to parse yaml, using defaults: %v", err)
-		return defaultConfig()
+
+	// If the file doesn't exist, return whatever we have (possibly env seeded).
+	b, err := os.ReadFile(p)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return cfg, nil
+		}
+		return nil, err
 	}
-	return cfg
+
+	if len(b) > 0 {
+		if err := yaml.Unmarshal(b, cfg); err != nil {
+			return nil, err
+		}
+	}
+	return cfg, nil
 }
 
-func Save(path string, cfg *Config) error {
-	b, err := yaml.Marshal(cfg)
+// Save writes the current config to disk (YAML).
+func (c *Config) Save() error {
+	p, err := path()
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o664)
+	out, err := yaml.Marshal(c)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(p, out, 0o644)
 }
