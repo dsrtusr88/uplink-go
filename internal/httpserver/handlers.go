@@ -229,7 +229,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 func (s *Server) executeTemplate(w http.ResponseWriter, content string, data any) error {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	var body strings.Builder
-	if err := s.templates.ExecuteTemplate(&body, content, data); err != nil {
+	if err := s.tpl.ExecuteTemplate(&body, content, data); err != nil {
 		return err
 	}
 	layoutData := struct {
@@ -241,7 +241,7 @@ func (s *Server) executeTemplate(w http.ResponseWriter, content string, data any
 		Flash: extractFlash(data),
 		Body:  template.HTML(body.String()),
 	}
-	return s.templates.ExecuteTemplate(w, "layout.tmpl", layoutData)
+	return s.tpl.ExecuteTemplate(w, "layout.tmpl", layoutData)
 }
 
 func extractTitle(data any) string {
