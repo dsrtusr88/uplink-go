@@ -80,14 +80,69 @@ type SystemStatus struct {
 
 // Movie contains the subset of Radarr movie fields used by the app.
 type Movie struct {
-	ID        int      `json:"id"`
-	Title     string   `json:"title"`
-	Year      int      `json:"year"`
-	TmdbID    int      `json:"tmdbId"`
-	ImdbID    string   `json:"imdbId"`
-	Genres    []string `json:"genres"`
-	HasFile   bool     `json:"hasFile"`
-	Monitored bool     `json:"monitored"`
+	ID        int       `json:"id"`
+	Title     string    `json:"title"`
+	Year      int       `json:"year"`
+	TmdbID    int       `json:"tmdbId"`
+	ImdbID    string    `json:"imdbId"`
+	Genres    []string  `json:"genres"`
+	HasFile   bool      `json:"hasFile"`
+	Monitored bool      `json:"monitored"`
+	MovieFile MovieFile `json:"movieFile"`
+}
+
+// MovieFile captures the metadata for a downloaded movie file tracked by Radarr.
+type MovieFile struct {
+	ID           int        `json:"id"`
+	RelativePath string     `json:"relativePath"`
+	Path         string     `json:"path"`
+	Size         int64      `json:"size"`
+	Quality      Quality    `json:"quality"`
+	MediaInfo    MediaInfo  `json:"mediaInfo"`
+	ReleaseGroup string     `json:"releaseGroup"`
+	Edition      string     `json:"edition"`
+	Languages    []Language `json:"languages"`
+}
+
+// Quality describes Radarr's quality metadata block for a movie file.
+type Quality struct {
+	Quality  QualityDetail   `json:"quality"`
+	Revision QualityRevision `json:"revision"`
+}
+
+// QualityDetail contains the primary quality attributes reported by Radarr.
+type QualityDetail struct {
+	ID         int    `json:"id"`
+	Name       string `json:"name"`
+	Source     string `json:"source"`
+	Resolution int    `json:"resolution"`
+	Modifier   string `json:"modifier"`
+}
+
+// QualityRevision captures repack/real information for a release.
+type QualityRevision struct {
+	Version  int  `json:"version"`
+	Real     int  `json:"real"`
+	IsRepack bool `json:"isRepack"`
+}
+
+// MediaInfo surfaces a subset of the technical metadata Radarr records.
+type MediaInfo struct {
+	Container         string  `json:"container"`
+	VideoCodec        string  `json:"videoCodec"`
+	VideoDynamicRange string  `json:"videoDynamicRange"`
+	Width             int     `json:"width"`
+	Height            int     `json:"height"`
+	AudioFormat       string  `json:"audioFormat"`
+	AudioCodec        string  `json:"audioCodec"`
+	AudioChannels     float64 `json:"audioChannels"`
+	AudioLanguages    string  `json:"audioLanguages"`
+	Subtitles         string  `json:"subtitles"`
+}
+
+// Language represents a language entry associated with the movie file.
+type Language struct {
+	Name string `json:"name"`
 }
 
 // buildURL appends a resource path.

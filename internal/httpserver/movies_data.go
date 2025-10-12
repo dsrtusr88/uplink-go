@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/dsrtusr88/uplink-go/internal/radarr"
 )
 
 const (
@@ -18,23 +21,25 @@ const (
 var errRadarrUnavailable = errors.New("radarr unavailable")
 
 type movieRow struct {
-	ID         int      `json:"id"`
-	Title      string   `json:"title"`
-	Year       int      `json:"year"`
-	TmdbID     int      `json:"tmdbId"`
-	ImdbID     string   `json:"imdbId"`
-	Genres     []string `json:"genres"`
-	HasFile    bool     `json:"hasFile"`
-	Adult      bool     `json:"adult"`
-	Source     string   `json:"source"`
-	Reason     string   `json:"reason"`
-	Warnings   []string `json:"warnings"`
-	Pending    bool     `json:"pending"`
-	Scheduled  bool     `json:"scheduled"`
-	Attempts   int      `json:"attempts"`
-	RetryETA   string   `json:"retryEta"`
-	LastCheck  string   `json:"lastCheck"`
-	RadarrLink string   `json:"radarrLink"`
+	ID         int           `json:"id"`
+	Title      string        `json:"title"`
+	Year       int           `json:"year"`
+	TmdbID     int           `json:"tmdbId"`
+	ImdbID     string        `json:"imdbId"`
+	Genres     []string      `json:"genres"`
+	HasFile    bool          `json:"hasFile"`
+	Adult      bool          `json:"adult"`
+	Source     string        `json:"source"`
+	Reason     string        `json:"reason"`
+	Warnings   []string      `json:"warnings"`
+	Pending    bool          `json:"pending"`
+	Scheduled  bool          `json:"scheduled"`
+	Attempts   int           `json:"attempts"`
+	RetryETA   string        `json:"retryEta"`
+	LastCheck  string        `json:"lastCheck"`
+	RadarrLink string        `json:"radarrLink"`
+	BHD        trackerStatus `json:"bhd"`
+	ATH        trackerStatus `json:"ath"`
 }
 
 type moviesCollection struct {
@@ -124,6 +129,8 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 			Genres:  append([]string(nil), m.Genres...),
 			HasFile: m.HasFile,
 		}
+		row.BHD = evaluateBHDCompliance(m)
+		row.ATH = evaluateATHCompliance(m)
 		if collection.RadarrBaseURL != "" {
 			identifier := m.ID
 			if m.TmdbID != 0 {
@@ -229,6 +236,150 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 
 	return collection, nil
+}
+
+type trackerStatus struct {
+	Tracker string `json:"tracker"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+const (
+	trackerStatusUnknown = "unknown"
+	trackerStatusPass    = "pass"
+	trackerStatusFail    = "fail"
+)
+
+func evaluateBHDCompliance(movie radarr.Movie) trackerStatus {
+	status := trackerStatus{Tracker: "BHD", Status: trackerStatusUnknown}
+
+	if !movie.HasFile {
+		status.Reason = "No file is currently available in Radarr."
+		return status
+	}
+	file := movie.MovieFile
+	if file.ID == 0 {
+		status.Reason = "Radarr has not provided movie file metadata yet."
+		return status
+	}
+
+	if isBannedReleaseGroup(file.ReleaseGroup) {
+		return trackerStatus{Tracker: "BHD", Status: trackerStatusFail, Reason: "Banned release group."}
+	}
+
+	if ext := normalisedExtension(file); ext == ".rar" || ext == ".zip" {
+		return trackerStatus{Tracker: "BHD", Status: trackerStatusFail, Reason: "Compressed archives are prohibited."}
+	}
+
+	if isPreRetailSource(file.Quality.Quality.Name, file.Quality.Quality.Source) {
+		return trackerStatus{Tracker: "BHD", Status: trackerStatusFail, Reason: "Pre-retail sources are not allowed."}
+	}
+
+	resolution := file.Quality.Quality.Resolution
+	if resolution == 0 {
+		resolution = file.MediaInfo.Height
+	}
+	if resolution == 0 {
+		status.Reason = "Resolution information is unavailable."
+		return status
+	}
+	if resolution < 720 {
+		return trackerStatus{Tracker: "BHD", Status: trackerStatusFail, Reason: "Resolution below 720p."}
+	}
+
+	return trackerStatus{Tracker: "BHD", Status: trackerStatusPass}
+}
+
+func evaluateATHCompliance(movie radarr.Movie) trackerStatus {
+	status := trackerStatus{Tracker: "ATH", Status: trackerStatusUnknown}
+
+	if !movie.HasFile {
+		status.Reason = "No file is currently available in Radarr."
+		return status
+	}
+	file := movie.MovieFile
+	if file.ID == 0 {
+		status.Reason = "Radarr has not provided movie file metadata yet."
+		return status
+	}
+
+	if ext := normalisedExtension(file); ext == ".rar" || ext == ".zip" {
+		return trackerStatus{Tracker: "ATH", Status: trackerStatusFail, Reason: "Compressed archives are not permitted."}
+	}
+
+	if isPreRetailSource(file.Quality.Quality.Name, file.Quality.Quality.Source) {
+		return trackerStatus{Tracker: "ATH", Status: trackerStatusFail, Reason: "Pre-retail sources are not allowed."}
+	}
+
+	resolution := file.Quality.Quality.Resolution
+	if resolution == 0 {
+		resolution = file.MediaInfo.Height
+	}
+	if resolution == 0 {
+		status.Reason = "Resolution information is unavailable."
+		return status
+	}
+	if resolution < 480 {
+		return trackerStatus{Tracker: "ATH", Status: trackerStatusFail, Reason: "Resolution below 480p."}
+	}
+
+	return trackerStatus{Tracker: "ATH", Status: trackerStatusPass}
+}
+
+func normalisedExtension(file radarr.MovieFile) string {
+	path := strings.TrimSpace(file.RelativePath)
+	if path == "" {
+		path = strings.TrimSpace(file.Path)
+	}
+	if path == "" {
+		return ""
+	}
+	return strings.ToLower(filepath.Ext(path))
+}
+
+func isPreRetailSource(parts ...string) bool {
+	combined := strings.ToLower(strings.Join(parts, " "))
+	banned := []string{"cam", "telesync", "ts", "tc", "r5", "dvdscr"}
+	for _, term := range banned {
+		if strings.Contains(combined, term) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBannedReleaseGroup(group string) bool {
+	if group == "" {
+		return false
+	}
+	banned := map[string]struct{}{
+		"ift":        {},
+		"sicario":    {},
+		"tommy":      {},
+		"x0r":        {},
+		"nikt0":      {},
+		"evo":        {},
+		"fgt":        {},
+		"d3g":        {},
+		"megusta":    {},
+		"yify":       {},
+		"tigole":     {},
+		"tekno3d":    {},
+		"prores":     {},
+		"mezrips":    {},
+		"c4k":        {},
+		"rarbg":      {},
+		"4k4u":       {},
+		"easports":   {},
+		"realhd":     {},
+		"telly":      {},
+		"aoc":        {},
+		"wks":        {},
+		"sasukeduck": {},
+		"crucible":   {},
+	}
+	_, found := banned[strings.ToLower(strings.TrimSpace(group))]
+	return found
 }
 
 func paginateMovies(rows []movieRow, page, perPage int) ([]movieRow, int, int) {

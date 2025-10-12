@@ -96,6 +96,11 @@ func cloneRadarrMovie(movie radarr.Movie) radarr.Movie {
 		copy(genres, movie.Genres)
 		movie.Genres = genres
 	}
+	if len(movie.MovieFile.Languages) > 0 {
+		langs := make([]radarr.Language, len(movie.MovieFile.Languages))
+		copy(langs, movie.MovieFile.Languages)
+		movie.MovieFile.Languages = langs
+	}
 	return movie
 }
 
