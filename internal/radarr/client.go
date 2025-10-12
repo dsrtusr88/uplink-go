@@ -16,9 +16,11 @@ import (
 
 const defaultHTTPTimeout = 60 * time.Second
 const (
-	dialTimeout           = 5 * time.Second
-	tlsHandshakeTimeout   = 5 * time.Second
-	responseHeaderTimeout = 10 * time.Second
+	dialTimeout         = 5 * time.Second
+	tlsHandshakeTimeout = 5 * time.Second
+	// responseHeaderTimeout gives Radarr extra time to start streaming large
+	// responses (such as when requesting all movies).
+	responseHeaderTimeout = 30 * time.Second
 )
 
 // Client is a tiny Radarr API client.
@@ -88,7 +90,7 @@ type Movie struct {
 	Monitored bool     `json:"monitored"`
 }
 
-// buildURL appends a resource path and adds the apikey query param.
+// buildURL appends a resource path.
 func (c *Client) buildURL(p string, q map[string]string) (string, error) {
 	u, err := url.Parse(c.BaseURL)
 	if err != nil {
@@ -98,7 +100,6 @@ func (c *Client) buildURL(p string, q map[string]string) (string, error) {
 	u.Path = path.Join(u.Path, p)
 
 	qq := u.Query()
-	qq.Set("apikey", c.APIKey)
 	for k, v := range q {
 		qq.Set(k, v)
 	}
@@ -124,6 +125,8 @@ func (c *Client) do(ctx context.Context, method, resource string, query map[stri
 	if err != nil {
 		return fmt.Errorf("new request: %w", err)
 	}
+
+	req.Header.Set("X-Api-Key", c.APIKey)
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
