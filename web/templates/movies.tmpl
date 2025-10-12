@@ -88,6 +88,44 @@
             </tbody>
         </table>
     </div>
+    <div class="pagination-bar">
+        <div class="muted">
+            {{if gt .Total 0}}
+                Showing {{.Pagination.StartIndex}}–{{.Pagination.EndIndex}} of {{.Total}}
+                {{if gt .Pagination.TotalPages 1}}
+                    · Page {{.Pagination.Page}}{{if gt .Pagination.TotalPages 0}} of {{.Pagination.TotalPages}}{{end}}
+                {{end}}
+            {{else}}
+                No results to display.
+            {{end}}
+        </div>
+        <div class="pagination-actions">
+            {{if .Pagination.HasPrev}}
+            <form method="get">
+                {{range $key, $values := .PreservedQuery}}
+                    {{range $values}}<input type="hidden" name="{{$key}}" value="{{.}}">{{end}}
+                {{end}}
+                <input type="hidden" name="page" value="{{.Pagination.PrevPage}}">
+                <input type="hidden" name="pageSize" value="{{.Pagination.PageSize}}">
+                <input type="hidden" name="limit" value="{{.Pagination.PageSize}}">
+                <input type="hidden" name="offset" value="{{.Pagination.PrevOffset}}">
+                <button type="submit">Previous</button>
+            </form>
+            {{end}}
+            {{if .Pagination.HasMore}}
+            <form method="get">
+                {{range $key, $values := .PreservedQuery}}
+                    {{range $values}}<input type="hidden" name="{{$key}}" value="{{.}}">{{end}}
+                {{end}}
+                <input type="hidden" name="page" value="{{.Pagination.NextPage}}">
+                <input type="hidden" name="pageSize" value="{{.Pagination.PageSize}}">
+                <input type="hidden" name="limit" value="{{.Pagination.PageSize}}">
+                <input type="hidden" name="offset" value="{{.Pagination.NextOffset}}">
+                <button type="submit">Next</button>
+            </form>
+            {{end}}
+        </div>
+    </div>
 </div>
 
 <script>
