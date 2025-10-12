@@ -544,7 +544,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    let latestStatusRequest = 0;
+
     async function fetchStatus() {
+        const requestToken = ++latestStatusRequest;
         try {
             const response = await fetch(statusURL.toString(), { headers: { 'Accept': 'application/json' } });
             let payload = {};
@@ -553,6 +556,9 @@ document.addEventListener('DOMContentLoaded', () => {
             } catch (err) {
                 payload = {};
             }
+            if (requestToken !== latestStatusRequest) {
+                return null;
+            }
             if (!response.ok) {
                 handleError(payload.error || 'Failed to load movie status');
                 return null;
@@ -560,6 +566,9 @@ document.addEventListener('DOMContentLoaded', () => {
             renderStatus(payload);
             return payload;
         } catch (err) {
+            if (requestToken !== latestStatusRequest) {
+                return null;
+            }
             console.error('movies status refresh failed', err);
             handleError('Unable to refresh Radarr status.');
             return null;
