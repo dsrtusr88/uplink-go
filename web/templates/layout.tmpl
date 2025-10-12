@@ -197,6 +197,39 @@
         .warnings .muted {
             color: var(--muted);
         }
+        .tracker-status {
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .tracker-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            background: rgba(255,255,255,0.06);
+            color: var(--muted);
+        }
+        .tracker-badge.pass {
+            background: rgba(125, 209, 125, 0.18);
+            color: var(--success);
+        }
+        .tracker-badge.fail {
+            background: rgba(255, 92, 141, 0.18);
+            color: var(--danger);
+        }
+        .tracker-badge.unknown {
+            background: rgba(255,255,255,0.08);
+            color: var(--muted);
+        }
+        .tracker-badge .tracker-code {
+            font-weight: 700;
+        }
         .table-controls {
             display: flex;
             align-items: center;

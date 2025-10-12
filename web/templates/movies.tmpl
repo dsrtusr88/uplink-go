@@ -1,3 +1,11 @@
+{{define "movies.trackerBadge"}}
+{{- $status := .Status -}}
+<span class="tracker-badge {{if eq $status "pass"}}pass{{else if eq $status "fail"}}fail{{else}}unknown{{end}}"{{with .Reason}} title="{{.}}"{{end}}>
+    <span class="tracker-code">{{if .Tracker}}{{.Tracker}}{{else}}Tracker{{end}}</span>
+    <span class="tracker-state">{{if eq $status "pass"}}Pass{{else if eq $status "fail"}}Fail{{else}}Review{{end}}</span>
+</span>
+{{end}}
+
 {{define "movies.content"}}
 <div class="card" id="movies-table-card" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}" data-active-sort="{{.ActiveSort}}" data-status-filter="{{.StatusFilter}}" data-per-page-param="{{.PerPageParam}}">
     <h2>Indexed Movies</h2>
@@ -23,6 +31,7 @@
                     <th class="sortable {{if eq .ActiveSort "year"}}active{{end}}" {{if eq .ActiveSort "year"}}aria-sort="ascending"{{end}}><a href="{{index .SortLinks "year"}}">Year{{if eq .ActiveSort "year"}}<span class="sort-indicator">▲</span>{{end}}</a></th>
                     <th class="sortable {{if eq .ActiveSort "status"}}active{{end}}" {{if eq .ActiveSort "status"}}aria-sort="ascending"{{end}}><a href="{{index .SortLinks "status"}}">Status{{if eq .ActiveSort "status"}}<span class="sort-indicator">▲</span>{{end}}</a></th>
                     <th>Source</th>
+                    <th>Tracker QA</th>
                     <th>Genres</th>
                     <th>Warnings</th>
                     <th>Actions</th>
@@ -68,6 +77,12 @@
                                 <span class="muted">—</span>
                             {{end}}
                         {{end}}
+                    </td>
+                    <td>
+                        <div class="tracker-status">
+                            {{template "movies.trackerBadge" .BHD}}
+                            {{template "movies.trackerBadge" .ATH}}
+                        </div>
                     </td>
                     <td>
                         <div class="pill-list">
@@ -194,6 +209,41 @@ document.addEventListener('DOMContentLoaded', () => {
         return document.createElement(tag);
     }
 
+    function createTrackerBadge(data, fallbackLabel) {
+        const badge = document.createElement('span');
+        const trackerCode = document.createElement('span');
+        const trackerState = document.createElement('span');
+
+        const status = data && typeof data.status === 'string' ? data.status.toLowerCase() : 'unknown';
+        let statusClass = 'unknown';
+        let statusText = 'Review';
+        if (status === 'pass') {
+            statusClass = 'pass';
+            statusText = 'Pass';
+        } else if (status === 'fail') {
+            statusClass = 'fail';
+            statusText = 'Fail';
+        }
+
+        badge.className = `tracker-badge ${statusClass}`;
+
+        const trackerLabel = data && typeof data.tracker === 'string' && data.tracker ? data.tracker : fallbackLabel;
+        trackerCode.className = 'tracker-code';
+        trackerCode.textContent = trackerLabel || fallbackLabel;
+
+        trackerState.className = 'tracker-state';
+        trackerState.textContent = statusText;
+
+        badge.appendChild(trackerCode);
+        badge.appendChild(trackerState);
+
+        if (data && typeof data.reason === 'string' && data.reason) {
+            badge.title = data.reason;
+        }
+
+        return badge;
+    }
+
     function renderTable(rows) {
         tableBody.innerHTML = '';
         if (!Array.isArray(rows) || rows.length === 0) {
@@ -313,6 +363,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 sourceCell.appendChild(dash);
             }
             tr.appendChild(sourceCell);
+
+            const trackerCell = createCell();
+            const trackerWrapper = document.createElement('div');
+            trackerWrapper.className = 'tracker-status';
+            trackerWrapper.appendChild(createTrackerBadge(row.bhd || null, 'BHD'));
+            trackerWrapper.appendChild(createTrackerBadge(row.ath || null, 'ATH'));
+            trackerCell.appendChild(trackerWrapper);
+            tr.appendChild(trackerCell);
 
             const genresCell = createCell();
             const genreWrapper = document.createElement('div');
