@@ -190,6 +190,15 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func buildAnalyzeMovie(m radarr.Movie) analyze.Movie {
+	return analyze.Movie{
+		Title:  strings.TrimSpace(m.Title),
+		Year:   m.Year,
+		TmdbID: m.TmdbID,
+		ImdbID: strings.TrimSpace(m.ImdbID),
+	}
+}
+
 // -- Settings (GET/POST) --
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
