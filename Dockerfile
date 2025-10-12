@@ -27,8 +27,8 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 ############################
 FROM gcr.io/distroless/static:nonroot
 
-# Writable dir for app state/config (e.g., /data/config.yaml)
-WORKDIR /data
+# Writable dir for app state/config (e.g., /config/config.yaml)
+WORKDIR /config
 
 # Copy binary and templates
 COPY --from=build /bin/uplink /bin/uplink
