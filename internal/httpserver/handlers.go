@@ -128,7 +128,7 @@ func (s *Server) render(w http.ResponseWriter, p page) error {
 // -- Dashboard --
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	ok, msg := s.testRadarr(r.Context())
+	ok, msg := s.testRadarr(r.Context(), false)
 	d := struct {
 		Title              string
 		RadarrConnected    bool
@@ -440,22 +440,26 @@ func (s *Server) handleMovieAnalyze(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client := s.radarrClient()
-	if client == nil {
-		http.Error(w, "radarr is not configured", http.StatusServiceUnavailable)
-		return
+	radarrMovie, ok := s.cachedRadarrMovie(id)
+	if !ok {
+		client := s.radarrClient()
+		if client == nil {
+			http.Error(w, "radarr is not configured", http.StatusServiceUnavailable)
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+
+		movie, err := client.Movie(ctx, id)
+		if err != nil {
+			http.Error(w, "failed to load movie from radarr", http.StatusBadGateway)
+			return
+		}
+		radarrMovie = cloneRadarrMovie(*movie)
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-
-	movie, err := client.Movie(ctx, id)
-	if err != nil {
-		http.Error(w, "failed to load movie from radarr", http.StatusBadGateway)
-		return
-	}
-
-	entry := s.analysis.ForceEnqueue(movie.ID, toAnalyzeMovie(*movie))
+	entry := s.analysis.ForceEnqueue(radarrMovie.ID, toAnalyzeMovie(radarrMovie))
 	if s.analysis != nil {
 		s.analysis.Notify()
 	}
@@ -463,7 +467,7 @@ func (s *Server) handleMovieAnalyze(w http.ResponseWriter, r *http.Request) {
 	queued := entry.Pending
 	scheduled := !queued && !entry.Complete && !entry.RetryAt.IsZero()
 	resp := map[string]any{
-		"id":        movie.ID,
+		"id":        radarrMovie.ID,
 		"queued":    queued,
 		"scheduled": scheduled,
 		"attempts":  entry.Attempts,
@@ -633,7 +637,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ok, msg := s.testRadarr(r.Context())
+	ok, msg := s.testRadarr(r.Context(), true)
 
 	flashType := "success"
 	if !ok {
