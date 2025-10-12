@@ -1,20 +1,15 @@
 {{define "movies.content"}}
-<div class="card">
+<div class="card" id="movies-overview" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}">
     <h2>Library Overview</h2>
-    {{if .Message}}
-    <p class="muted">{{.Message}}</p>
-    {{end}}
-    {{if .MetadataConfigured}}
-    <p class="muted">Adult titles flagged: {{.AdultCount}}</p>
-    {{if gt .Progress.Total 0}}
-    <div class="progress-container">
-        <div class="progress-bar"><span style="width: {{printf "%.1f" .Progress.Percent}}%;"></span></div>
-        <p class="muted">{{printf "%.1f" .Progress.Percent}}% complete · {{.Progress.Complete}} / {{.Progress.Total}} analyzed{{if gt .Progress.Pending 0}} · {{.Progress.Pending}} running{{end}}{{if gt .Progress.Scheduled 0}} · {{.Progress.Scheduled}} queued{{end}}{{if gt .QueueDepth 0}} · queue depth {{.QueueDepth}}{{end}}{{if .Progress.NextRetry}} · next retry {{.Progress.NextRetry}}{{end}}</p>
+    <p class="muted" id="movies-status-message" {{if not .Message}}style="display:none;"{{end}}>{{.Message}}</p>
+    <div id="movies-metadata-enabled" {{if not .MetadataConfigured}}style="display:none;"{{end}}>
+        <p class="muted">Adult titles flagged: <span id="movies-adult-count">{{.AdultCount}}</span></p>
+        <div class="progress-container" id="movies-progress-container" {{if not (gt .Progress.Total 0)}}style="display:none;"{{end}}>
+            <div class="progress-bar"><span id="movies-progress-bar" style="width: {{printf "%.1f" .Progress.Percent}}%;"></span></div>
+            <p class="muted" id="movies-progress-text">{{if gt .Progress.Total 0}}{{printf "%.1f" .Progress.Percent}}% complete · {{.Progress.Complete}} / {{.Progress.Total}} analyzed{{if gt .Progress.Pending 0}} · {{.Progress.Pending}} running{{end}}{{if gt .Progress.Scheduled 0}} · {{.Progress.Scheduled}} queued{{end}}{{if gt .QueueDepth 0}} · queue depth {{.QueueDepth}}{{end}}{{if .Progress.NextRetry}} · next retry {{.Progress.NextRetry}}{{end}}{{end}}</p>
+        </div>
     </div>
-    {{end}}
-    {{else}}
-    <p class="muted">Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
-    {{end}}
+    <p class="muted" id="movies-metadata-disabled" {{if .MetadataConfigured}}style="display:none;"{{end}}>Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
 </div>
 
 <div class="card">
@@ -45,7 +40,7 @@
                     <th>Warnings</th>
                 </tr>
             </thead>
-            <tbody>
+            <tbody id="movies-table-body">
                 {{range .Movies}}
                 <tr>
                     <td>

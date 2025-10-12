@@ -2,16 +2,16 @@ package httpserver
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/dsrtusr88/uplink-go/internal/analyze"
 	"github.com/dsrtusr88/uplink-go/internal/config"
-	"github.com/dsrtusr88/uplink-go/internal/radarr"
 )
 
 type flash struct {
@@ -27,12 +27,12 @@ type page struct {
 }
 
 type progressState struct {
-	Total     int
-	Complete  int
-	Pending   int
-	Scheduled int
-	Percent   float64
-	NextRetry string
+	Total     int     `json:"total"`
+	Complete  int     `json:"complete"`
+	Pending   int     `json:"pending"`
+	Scheduled int     `json:"scheduled"`
+	Percent   float64 `json:"percent"`
+	NextRetry string  `json:"nextRetry,omitempty"`
 }
 
 func (s *Server) render(w http.ResponseWriter, p page) error {
@@ -190,6 +190,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	client := s.radarrClient()
 	if client == nil {
 		d.Message = "Radarr is not configured yet. Update settings to connect."
+		d.PreservedQuery = preserved
 		if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
@@ -202,21 +203,18 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	movies, err := client.Movies(ctx)
 	if err != nil {
 		d.Message = "Failed to load movies from Radarr: " + err.Error()
+		d.PreservedQuery = preserved
 		if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 		return
 	}
 
-	analyzer := s.analyzer()
-	d.MetadataConfigured = analyzer != nil
-	cfg := s.configCopy()
-	d.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
-
-	ids := make([]int, 0, len(movies))
-	for _, m := range movies {
-		ids = append(ids, m.ID)
+	if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
+}
 
 	entryMap, _ := s.analysis.Snapshot(ids)
 
@@ -227,6 +225,8 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	queuedThisRequest := 0
 	const maxImmediateQueue = 8
+
+	allRows := make([]movieRow, 0, len(movies))
 
 	for _, m := range movies {
 		row := movieRow{
@@ -296,11 +296,13 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 			row.Warnings = append(row.Warnings, "Metadata lookups are disabled. Provide TMDB and/or OMDb API keys in Settings.")
 		}
 
-		d.Movies = append(d.Movies, row)
+		allRows = append(allRows, row)
 	}
 
+	total := len(allRows)
+
 	d.Progress = progressState{
-		Total:     len(movies),
+		Total:     total,
 		Complete:  completeCount,
 		Pending:   pendingCount,
 		Scheduled: scheduledCount,
@@ -396,6 +398,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	return v
 }
 
 func buildAnalyzeMovie(m radarr.Movie) analyze.Movie {
