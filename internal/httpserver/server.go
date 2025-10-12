@@ -2,11 +2,13 @@ package httpserver
 
 import (
 	"context"
+	"fmt"
 	"html/template"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +17,12 @@ import (
 	"github.com/dsrtusr88/uplink-go/internal/omdb"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/dsrtusr88/uplink-go/internal/tmdb"
+)
+
+const (
+	defaultPort     = "8055"
+	templateDirEnv  = "TEMPLATE_DIR"
+	templatePattern = "*.tmpl"
 )
 
 // Server owns the router, templates, config and optional Radarr/metadata clients.
@@ -36,9 +44,7 @@ func New() (*Server, error) {
 		return nil, err
 	}
 
-	// Parse templates: expects tmpl files under web/templates
-	tmplDir := filepath.Join("web", "templates")
-	tpl, err := template.ParseGlob(filepath.Join(tmplDir, "*.tmpl"))
+	tpl, err := parseTemplates()
 	if err != nil {
 		return nil, err
 	}
@@ -79,6 +85,69 @@ func New() (*Server, error) {
 // Router exposes the http handler so main() can serve it.
 func (s *Server) Router() http.Handler {
 	return s.handler
+}
+
+// Handler mirrors Router to maintain backwards compatibility with previous
+// integration points and to make it obvious that Server implements http.Handler.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+// ServeHTTP delegates to the composed handler so *Server satisfies
+// http.Handler directly.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.handler == nil {
+		http.NotFound(w, r)
+		return
+	}
+	s.handler.ServeHTTP(w, r)
+}
+
+func parseTemplates() (*template.Template, error) {
+	dir, err := findTemplateDir()
+	if err != nil {
+		return nil, err
+	}
+
+	pattern := filepath.Join(dir, templatePattern)
+	tpl, err := template.ParseGlob(pattern)
+	if err != nil {
+		return nil, fmt.Errorf("parse templates in %s: %w", dir, err)
+	}
+
+	log.Printf("httpserver: using templates from %s", dir)
+	return tpl, nil
+}
+
+func findTemplateDir() (string, error) {
+	checked := make([]string, 0, 3)
+
+	if envDir := strings.TrimSpace(os.Getenv(templateDirEnv)); envDir != "" {
+		if info, err := os.Stat(envDir); err == nil && info.IsDir() {
+			return envDir, nil
+		}
+		checked = append(checked, envDir)
+	}
+
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Join(filepath.Dir(exe), "web", "templates")
+		if info, err := os.Stat(dir); err == nil && info.IsDir() {
+			return dir, nil
+		}
+		checked = append(checked, dir)
+	}
+
+	defaultDir := filepath.Join("web", "templates")
+	if info, err := os.Stat(defaultDir); err == nil && info.IsDir() {
+		return defaultDir, nil
+	}
+	checked = append(checked, defaultDir)
+
+	if len(checked) == 0 {
+		return "", fmt.Errorf("no template search paths configured")
+	}
+
+	return "", fmt.Errorf("unable to locate templates, looked in: %s", strings.Join(checked, ", "))
 }
 
 // mwNoCache disables client-side caching so UI updates show immediately.
@@ -198,7 +267,7 @@ func Port() string {
 	if p := os.Getenv("PORT"); p != "" {
 		return p
 	}
-	return "8055"
+	return defaultPort
 }
 
 // Optional http.Server builder if you need it in main():
