@@ -20,7 +20,7 @@ services:
     ports:
       - "8055:8055"
     volumes:
-      - ./data:/data
+      - ./config:/config
     restart: unless-stopped
 YML
 
@@ -42,9 +42,9 @@ The server listens on `:8055` by default. Override the port by exporting
 
 ## Configuration
 
-The application keeps a small YAML file at `./data/config.yaml`. You can edit it
+The application keeps a small YAML file at `/config/config.yaml`. You can edit it
 through the web UI or by providing environment variables when starting the
-binary.
+binary. Set `UPLINK_CONFIG_PATH` if you need to store the file elsewhere.
 
 | Setting (env) | Description |
 | ------------- | ----------- |
@@ -64,7 +64,7 @@ assets.
 * 🎬 Library table that highlights adult content and its source metadata.
 * 🧮 Background metadata queue with live progress so large libraries don't overwhelm TMDB/IMDb.
 * 🌓 Responsive, autobrr-inspired layout served directly from Go templates.
-* 🔐 Configuration persists between restarts via the `./data` volume.
+* 🔐 Configuration persists between restarts via the `/config` volume.
 
 ## Architecture notes
 

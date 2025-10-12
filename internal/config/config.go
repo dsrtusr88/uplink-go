@@ -22,7 +22,15 @@ type Config struct {
 // Path where we store the YAML file.
 // Adjust if you prefer a different location.
 func path() (string, error) {
-	dir := filepath.Join(".", "data")
+	if override := strings.TrimSpace(os.Getenv("UPLINK_CONFIG_PATH")); override != "" {
+		dir := filepath.Dir(override)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return "", err
+		}
+		return override, nil
+	}
+
+	dir := filepath.Join(string(os.PathSeparator), "config")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
