@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dsrtusr88/uplink-go/internal/analyze"
 	"github.com/dsrtusr88/uplink-go/internal/config"
+	"github.com/dsrtusr88/uplink-go/internal/radarr"
 )
 
 type flash struct {
