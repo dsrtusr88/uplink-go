@@ -86,8 +86,9 @@ func parseTemplates() (*template.Template, string, error) {
 func candidateTemplateDirs() []string {
 	dirs := []string{}
 	if envDir := strings.TrimSpace(os.Getenv(templateDirEnv)); envDir != "" {
-		dirs = append(dirs, envDir)
+		dirs = append(dirs, splitCandidateEnv(envDir)...)
 	}
+	dirs = append(dirs, "/data/web/templates")
 	if exe, err := os.Executable(); err == nil {
 		dirs = append(dirs, filepath.Join(filepath.Dir(exe), "web", "templates"))
 	}
@@ -107,6 +108,22 @@ func dedupeStrings(in []string) []string {
 		}
 		seen[v] = struct{}{}
 		out = append(out, v)
+	}
+	return out
+}
+
+func splitCandidateEnv(v string) []string {
+	if v == "" {
+		return nil
+	}
+	fields := strings.FieldsFunc(v, func(r rune) bool {
+		return r == ':' || r == ';'
+	})
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if trimmed := strings.TrimSpace(field); trimmed != "" {
+			out = append(out, trimmed)
+		}
 	}
 	return out
 }
