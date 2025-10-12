@@ -16,7 +16,7 @@ func main() {
 	}
 
 	h := extractHandler(srv)
-	addr := ":" + getenv("PORT", "8080")
+	addr := ":" + getenv("PORT", "8055")
 
 	log.Printf("listening on %s", addr)
 	log.Fatal(http.ListenAndServe(addr, h))
@@ -33,6 +33,10 @@ func getenv(k, def string) string {
 
 // Try very hard to obtain an http.Handler from whatever shape httpserver.Server has.
 func extractHandler(srv any) http.Handler {
+	if srv == nil {
+		log.Fatal("httpserver.New() returned a nil server")
+	}
+
 	// 1) If srv itself implements http.Handler
 	if h, ok := srv.(http.Handler); ok {
 		return h
@@ -41,18 +45,27 @@ func extractHandler(srv any) http.Handler {
 	// 2) If it has a Handler() http.Handler method
 	type handlerMethod interface{ Handler() http.Handler }
 	if hm, ok := srv.(handlerMethod); ok {
-		return hm.Handler()
+		if h := hm.Handler(); h != nil {
+			return h
+		}
+		log.Fatal("httpserver.Server Handler() returned nil")
 	}
 
 	// 3) If it has a Router() http.Handler method
 	type routerMethod interface{ Router() http.Handler }
 	if rm, ok := srv.(routerMethod); ok {
-		return rm.Router()
+		if h := rm.Router(); h != nil {
+			return h
+		}
+		log.Fatal("httpserver.Server Router() returned nil")
 	}
 
 	// 4) If it has an exported field named Handler or Router that is (or implements) http.Handler
 	v := reflect.ValueOf(srv)
 	if v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			log.Fatal("httpserver.New() returned a nil *Server")
+		}
 		v = v.Elem()
 	}
 	if v.IsValid() && v.Kind() == reflect.Struct {
@@ -74,14 +87,24 @@ func handlerFromField(v reflect.Value, name string) http.Handler {
 	if !f.IsValid() || !f.CanInterface() {
 		return nil
 	}
+	if f.Kind() == reflect.Pointer && f.IsNil() {
+		return nil
+	}
+
 	val := f.Interface()
 	// Direct http.Handler
 	if h, ok := val.(http.Handler); ok {
 		return h
 	}
-	// Pointer to something that implements http.Handler
+
 	rv := reflect.ValueOf(val)
-	if rv.IsValid() && rv.CanInterface() {
+	if !rv.IsValid() {
+		return nil
+	}
+	if rv.Kind() == reflect.Pointer && rv.IsNil() {
+		return nil
+	}
+	if rv.CanInterface() {
 		if h, ok := rv.Interface().(http.Handler); ok {
 			return h
 		}

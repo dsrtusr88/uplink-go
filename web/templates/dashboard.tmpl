@@ -1,0 +1,26 @@
+{{define "dashboard.content"}}
+<div class="card">
+    <h2>Connections</h2>
+    <div class="status-grid">
+        <div class="status-card">
+            <h3>Radarr</h3>
+            {{if .RadarrConnected}}
+            <span class="badge success">Connected</span>
+            {{else}}
+            <span class="badge error">Disconnected</span>
+            {{end}}
+            <p>{{.RadarrMessage}}</p>
+        </div>
+        <div class="status-card">
+            <h3>Metadata Services</h3>
+            {{if .MetadataConfigured}}
+            <span class="badge success">Ready</span>
+            <p>TMDB/IMDB lookups will enrich your library analysis.</p>
+            {{else}}
+            <span class="badge warning">Partial</span>
+            <p>Provide TMDB or OMDb keys in settings to enable adult content detection.</p>
+            {{end}}
+        </div>
+    </div>
+</div>
+{{end}}

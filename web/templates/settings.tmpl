@@ -1,0 +1,32 @@
+{{define "settings.content"}}
+<div class="card">
+    <h2>Radarr Configuration</h2>
+    <form method="post" action="/settings">
+        <div class="form-grid">
+            <div>
+                <label for="radarr_url">Radarr URL</label>
+                <input type="text" id="radarr_url" name="radarr_url" value="{{.RadarrURL}}" placeholder="http://localhost:7878">
+            </div>
+            <div>
+                <label for="radarr_apikey">Radarr API Key</label>
+                <input type="text" id="radarr_apikey" name="radarr_apikey" value="{{.RadarrKey}}" placeholder="Paste your API key">
+            </div>
+        </div>
+        <h3 style="margin-top:28px;">Metadata Providers</h3>
+        <p class="muted">Supplying one or both keys enables automatic TMDB/IMDB lookups to detect adult content.</p>
+        <div class="form-grid">
+            <div>
+                <label for="tmdb_apikey">TMDB API Key</label>
+                <input type="text" id="tmdb_apikey" name="tmdb_apikey" value="{{.TMDBKey}}" placeholder="tmdb api key">
+            </div>
+            <div>
+                <label for="omdb_apikey">OMDb API Key</label>
+                <input type="text" id="omdb_apikey" name="omdb_apikey" value="{{.OMDBKey}}" placeholder="omdb api key (optional)">
+            </div>
+        </div>
+        <div style="margin-top:24px; display:flex; gap:16px;">
+            <input type="submit" value="Save &amp; Test">
+        </div>
+    </form>
+</div>
+{{end}}
