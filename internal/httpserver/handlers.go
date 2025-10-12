@@ -109,17 +109,22 @@ type queryParam struct {
 }
 
 type settingsPageData struct {
-	Title              string
-	RadarrURL          string
-	RadarrKey          string
-	TMDBKey            string
-	OMDBKey            string
-	IMDbKey            string
-	IncludeMonitored   bool
-	IncludeMissing     bool
-	IncludeExisting    bool
-	IncludeUnmonitored bool
-	Flash              *flash
+	Title                   string
+	RadarrURL               string
+	RadarrKey               string
+	TMDBKey                 string
+	OMDBKey                 string
+	IMDbKey                 string
+	IncludeMonitored        bool
+	IncludeMissing          bool
+	IncludeExisting         bool
+	IncludeUnmonitored      bool
+	UploadAssistantEnabled  bool
+	UploadAssistantPython   string
+	UploadAssistantWorkDir  string
+	UploadAssistantConfig   string
+	UploadAssistantUserArgs string
+	Flash                   *flash
 }
 
 func (s *Server) render(w http.ResponseWriter, p page) error {
@@ -588,16 +593,21 @@ func preservedQueryParams(q url.Values) []queryParam {
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configCopy()
 	d := settingsPageData{
-		Title:              "Settings",
-		RadarrURL:          cfg.RadarrURL,
-		RadarrKey:          cfg.RadarrKey,
-		TMDBKey:            cfg.TMDBKey,
-		OMDBKey:            cfg.OMDBKey,
-		IMDbKey:            cfg.IMDbKey,
-		IncludeMonitored:   cfg.IncludeMonitored,
-		IncludeUnmonitored: cfg.IncludeUnmonitored,
-		IncludeMissing:     cfg.IncludeMissing,
-		IncludeExisting:    cfg.IncludeExisting,
+		Title:                   "Settings",
+		RadarrURL:               cfg.RadarrURL,
+		RadarrKey:               cfg.RadarrKey,
+		TMDBKey:                 cfg.TMDBKey,
+		OMDBKey:                 cfg.OMDBKey,
+		IMDbKey:                 cfg.IMDbKey,
+		IncludeMonitored:        cfg.IncludeMonitored,
+		IncludeUnmonitored:      cfg.IncludeUnmonitored,
+		IncludeMissing:          cfg.IncludeMissing,
+		IncludeExisting:         cfg.IncludeExisting,
+		UploadAssistantEnabled:  cfg.UploadAssistantEnabled,
+		UploadAssistantPython:   cfg.UploadAssistantPython,
+		UploadAssistantWorkDir:  cfg.UploadAssistantWorkDir,
+		UploadAssistantConfig:   cfg.UploadAssistantConfig,
+		UploadAssistantUserArgs: cfg.UploadAssistantUserArgs,
 	}
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
@@ -623,6 +633,28 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	includeUnmonitored := r.FormValue("include_unmonitored") != ""
 	includeMissing := r.FormValue("include_missing") != ""
 	includeExisting := r.FormValue("include_existing") != ""
+	uaEnabled := r.FormValue("ua_enabled") != ""
+	uaPython := strings.TrimSpace(r.FormValue("ua_python"))
+	uaWorkDir := strings.TrimSpace(r.FormValue("ua_workdir"))
+	normalizeMultiline := func(raw string) string {
+		if raw == "" {
+			return ""
+		}
+		n := strings.ReplaceAll(raw, "\r\n", "\n")
+		n = strings.TrimRight(n, "\n")
+		return n
+	}
+	uaConfig := normalizeMultiline(r.FormValue("ua_config_py"))
+	uaUserArgs := normalizeMultiline(r.FormValue("ua_user_args"))
+
+	effectivePython := uaPython
+	if effectivePython == "" {
+		effectivePython = config.DefaultUploadAssistantPython
+	}
+	effectiveWorkDir := uaWorkDir
+	if effectiveWorkDir == "" {
+		effectiveWorkDir = config.DefaultUploadAssistantWorkDir
+	}
 
 	saveErr := s.updateConfig(func(cfg *config.Config) {
 		cfg.RadarrURL = radarrURL
@@ -634,6 +666,11 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		cfg.IncludeUnmonitored = includeUnmonitored
 		cfg.IncludeMissing = includeMissing
 		cfg.IncludeExisting = includeExisting
+		cfg.UploadAssistantEnabled = uaEnabled
+		cfg.UploadAssistantPython = effectivePython
+		cfg.UploadAssistantWorkDir = effectiveWorkDir
+		cfg.UploadAssistantConfig = uaConfig
+		cfg.UploadAssistantUserArgs = uaUserArgs
 	})
 	if saveErr != nil {
 		http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
@@ -651,16 +688,21 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := settingsPageData{
-		Title:              "Settings",
-		RadarrURL:          radarrURL,
-		RadarrKey:          radarrKey,
-		TMDBKey:            tmdbKey,
-		OMDBKey:            omdbKey,
-		IMDbKey:            imdbKey,
-		IncludeMonitored:   includeMonitored,
-		IncludeUnmonitored: includeUnmonitored,
-		IncludeMissing:     includeMissing,
-		IncludeExisting:    includeExisting,
+		Title:                   "Settings",
+		RadarrURL:               radarrURL,
+		RadarrKey:               radarrKey,
+		TMDBKey:                 tmdbKey,
+		OMDBKey:                 omdbKey,
+		IMDbKey:                 imdbKey,
+		IncludeMonitored:        includeMonitored,
+		IncludeUnmonitored:      includeUnmonitored,
+		IncludeMissing:          includeMissing,
+		IncludeExisting:         includeExisting,
+		UploadAssistantEnabled:  uaEnabled,
+		UploadAssistantPython:   effectivePython,
+		UploadAssistantWorkDir:  effectiveWorkDir,
+		UploadAssistantConfig:   uaConfig,
+		UploadAssistantUserArgs: uaUserArgs,
 		Flash: &flash{
 			Kind:    flashType,
 			Message: "Settings saved. " + msg,

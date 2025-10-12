@@ -60,6 +60,37 @@
                 <p class="muted">Keep movies that Radarr is waiting to download.</p>
             </div>
         </div>
+        <h2 style="margin-top:40px;">Upload Assistant</h2>
+        <p class="muted">Configure the bundled Upload Assistant so uploads can run without leaving Uplink.</p>
+        <div class="form-grid">
+            <div>
+                <label>
+                    <input type="checkbox" id="ua_enabled" name="ua_enabled" value="1" {{if .UploadAssistantEnabled}}checked{{end}}>
+                    Enable Upload Assistant
+                </label>
+                <p class="muted">Toggle the Upload Assistant runner inside Uplink.</p>
+            </div>
+            <div>
+                <label for="ua_python">Python executable</label>
+                <input type="text" id="ua_python" name="ua_python" value="{{.UploadAssistantPython}}" placeholder="python3">
+                <p class="muted">Interpreter used when invoking <code>upload.py</code>.</p>
+            </div>
+            <div>
+                <label for="ua_workdir">Working directory</label>
+                <input type="text" id="ua_workdir" name="ua_workdir" value="{{.UploadAssistantWorkDir}}" placeholder="third_party/upload-assistant">
+                <p class="muted">Path to the Upload Assistant checkout.</p>
+            </div>
+        </div>
+        <div style="margin-top:24px;">
+            <label for="ua_config_py">config.py contents</label>
+            <textarea id="ua_config_py" name="ua_config_py" rows="12" placeholder="Paste the Upload Assistant config.py here">{{.UploadAssistantConfig}}</textarea>
+            <p class="muted">Provide the exact Python dictionary you would place in <code>data/config.py</code>.</p>
+        </div>
+        <div style="margin-top:24px;">
+            <label for="ua_user_args">user_args.json (optional)</label>
+            <textarea id="ua_user_args" name="ua_user_args" rows="8" placeholder="{""entries"": []}">{{.UploadAssistantUserArgs}}</textarea>
+            <p class="muted">Optional overrides matching Upload Assistant&#39;s <code>user_args.json</code>. Leave blank if unused.</p>
+        </div>
         <div style="margin-top:24px; display:flex; gap:16px;">
             <input type="submit" value="Save &amp; Test">
         </div>
