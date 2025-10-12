@@ -28,12 +28,11 @@ type Server struct {
 	meta    *analyze.Service
 }
 
-// New builds a server, loads templates & config, and wires routes.
+// New constructs the HTTP server, loading configuration, templates, and routes.
 func New() (*Server, error) {
-	// Load config (from file/env)
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load config: %w", err)
 	}
 
 	// Parse templates: expects tmpl files under web/templates
@@ -50,6 +49,8 @@ func New() (*Server, error) {
 		tpl: tpl,
 		cfg: cfg,
 	}
+	return http.NewServeMux()
+}
 
 	// Build clients based on existing config.
 	s.rebuildIntegrations()
@@ -73,7 +74,8 @@ func New() (*Server, error) {
 
 	s.handler = s.withMiddlewares(mux)
 
-	return s, nil
+func (s *Server) withMiddlewares(next http.Handler) http.Handler {
+	return recoverMiddleware(logMiddleware(mwNoCache(next)))
 }
 
 // Router exposes the http handler so main() can serve it.
@@ -81,7 +83,35 @@ func (s *Server) Router() http.Handler {
 	return s.handler
 }
 
-// mwNoCache disables client-side caching so UI updates show immediately.
+func candidateTemplateDirs() []string {
+	dirs := []string{}
+	if envDir := strings.TrimSpace(os.Getenv(templateDirEnv)); envDir != "" {
+		dirs = append(dirs, envDir)
+	}
+	if exe, err := os.Executable(); err == nil {
+		dirs = append(dirs, filepath.Join(filepath.Dir(exe), "web", "templates"))
+	}
+	dirs = append(dirs, filepath.Join("web", "templates"))
+	return dedupeStrings(dirs)
+}
+
+func dedupeStrings(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
+// mwNoCache disables client-side caching so UI updates are immediately visible.
 func mwNoCache(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
@@ -193,21 +223,26 @@ func (s *Server) testRadarr(ctx context.Context) (bool, string) {
 	return true, "Connected to Radarr " + status.Version
 }
 
-// Optional helper for selecting a port from env (default 5055).
-func Port() string {
-	if p := os.Getenv("PORT"); p != "" {
-		return p
-	}
-	return "5055"
+func recoverMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("panic: %v", rec)
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
-// Optional http.Server builder if you need it in main():
-func HTTPServer(h http.Handler) *http.Server {
-	return &http.Server{
-		Addr:              ":" + Port(),
-		Handler:           h,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+func methodHandler(method string, fn http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != method {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		fn(w, r)
+	})
 }
 
 func (s *Server) withMiddlewares(h http.Handler) http.Handler {

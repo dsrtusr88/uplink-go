@@ -1,15 +1,21 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
-	"os"
-	"reflect"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/dsrtusr88/uplink-go/internal/httpserver"
 )
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	srv, err := httpserver.New()
 	if err != nil {
 		log.Fatalf("init http server: %v", err)
@@ -72,10 +78,7 @@ func extractHandler(srv any) http.Handler {
 		if h := handlerFromField(v, "Handler"); h != nil {
 			return h
 		}
-		if h := handlerFromField(v, "Router"); h != nil {
-			return h
-		}
-	}
+	}()
 
 	log.Fatalf("httpserver.Server doesn't expose an http.Handler. " +
 		"Add either a ServeHTTP method, a Handler() or Router() method, or an exported Handler/Router field.")
@@ -109,5 +112,4 @@ func handlerFromField(v reflect.Value, name string) http.Handler {
 			return h
 		}
 	}
-	return nil
 }

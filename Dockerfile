@@ -34,7 +34,7 @@ WORKDIR /data
 COPY --from=build /bin/uplink /bin/uplink
 
 # HTTP port
-EXPOSE 5055
+EXPOSE 8055
 
 USER nonroot:nonroot
 ENTRYPOINT ["/bin/uplink"]
