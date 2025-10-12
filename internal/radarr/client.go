@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"time"
 )
 
@@ -139,4 +140,17 @@ func (c *Client) Movies(ctx context.Context) ([]Movie, error) {
 		return nil, err
 	}
 	return movies, nil
+}
+
+// Movie returns the details for a single Radarr movie by ID.
+func (c *Client) Movie(ctx context.Context, id int) (*Movie, error) {
+	if id <= 0 {
+		return nil, fmt.Errorf("movie id must be positive")
+	}
+	var movie Movie
+	resource := path.Join("movie", strconv.Itoa(id))
+	if err := c.do(ctx, http.MethodGet, resource, nil, &movie); err != nil {
+		return nil, err
+	}
+	return &movie, nil
 }

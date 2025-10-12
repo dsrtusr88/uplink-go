@@ -31,7 +31,7 @@ func (s *Server) librarySyncLoop(ctx context.Context) {
 	defer ticker.Stop()
 
 	for {
-		s.queueLibraryWork(ctx)
+		s.queueLibraryWork(ctx, false)
 
 		select {
 		case <-ctx.Done():
@@ -41,11 +41,15 @@ func (s *Server) librarySyncLoop(ctx context.Context) {
 	}
 }
 
-func (s *Server) queueLibraryWork(ctx context.Context) {
+func (s *Server) queueLibraryWork(ctx context.Context, force bool) {
 	if s == nil || s.analysis == nil {
 		return
 	}
 	if s.analyzer() == nil {
+		return
+	}
+
+	if !force && s.isLibrarySyncPaused() {
 		return
 	}
 

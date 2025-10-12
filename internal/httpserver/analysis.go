@@ -29,12 +29,13 @@ type analysisEntry struct {
 }
 
 type analysisCoordinator struct {
-	mu      sync.RWMutex
-	jobs    chan analysisJob
-	entries map[int]*analysisEntry
-	once    sync.Once
-	store   *analysisStore
-	config  string
+	mu        sync.RWMutex
+	jobs      chan analysisJob
+	entries   map[int]*analysisEntry
+	once      sync.Once
+	store     *analysisStore
+	config    string
+	listeners map[chan struct{}]struct{}
 }
 
 func newAnalysisCoordinator(buffer int, cfg config.Config) *analysisCoordinator {
@@ -42,9 +43,10 @@ func newAnalysisCoordinator(buffer int, cfg config.Config) *analysisCoordinator 
 		buffer = 64
 	}
 	ac := &analysisCoordinator{
-		jobs:    make(chan analysisJob, buffer),
-		entries: make(map[int]*analysisEntry),
-		store:   newAnalysisStore(),
+		jobs:      make(chan analysisJob, buffer),
+		entries:   make(map[int]*analysisEntry),
+		store:     newAnalysisStore(),
+		listeners: make(map[chan struct{}]struct{}),
 	}
 	ac.bootstrap(cfg)
 	return ac
@@ -128,6 +130,7 @@ func (a *analysisCoordinator) complete(id int, res analyze.Result, err error) {
 		entry.RetryAt = time.Time{}
 	}
 
+	a.notifyLocked()
 	snapshot := a.persistLocked()
 	store := a.store
 	a.mu.Unlock()
@@ -162,6 +165,15 @@ func analysisRetryInfo(res analyze.Result) (time.Duration, string) {
 }
 
 func (a *analysisCoordinator) Enqueue(id int, movie analyze.Movie) analysisEntry {
+	return a.enqueue(id, movie, false)
+}
+
+// ForceEnqueue bypasses backoff windows and schedules analysis immediately.
+func (a *analysisCoordinator) ForceEnqueue(id int, movie analyze.Movie) analysisEntry {
+	return a.enqueue(id, movie, true)
+}
+
+func (a *analysisCoordinator) enqueue(id int, movie analyze.Movie, force bool) analysisEntry {
 	if a == nil {
 		return analysisEntry{}
 	}
@@ -173,22 +185,24 @@ func (a *analysisCoordinator) Enqueue(id int, movie analyze.Movie) analysisEntry
 	}
 
 	now := time.Now()
-	if entry.Pending {
-		snapshot := *entry
-		a.mu.Unlock()
-		return snapshot
-	}
+	if !force {
+		if entry.Pending {
+			snapshot := *entry
+			a.mu.Unlock()
+			return snapshot
+		}
 
-	if !entry.RetryAt.IsZero() && entry.RetryAt.After(now) {
-		snapshot := *entry
-		a.mu.Unlock()
-		return snapshot
-	}
+		if !entry.RetryAt.IsZero() && entry.RetryAt.After(now) {
+			snapshot := *entry
+			a.mu.Unlock()
+			return snapshot
+		}
 
-	if entry.Complete && entry.RetryAt.IsZero() {
-		snapshot := *entry
-		a.mu.Unlock()
-		return snapshot
+		if entry.Complete && entry.RetryAt.IsZero() {
+			snapshot := *entry
+			a.mu.Unlock()
+			return snapshot
+		}
 	}
 
 	entry.Pending = true
@@ -207,6 +221,7 @@ func (a *analysisCoordinator) Enqueue(id int, movie analyze.Movie) analysisEntry
 	}
 
 	snapshot := *entry
+	a.notifyLocked()
 	a.mu.Unlock()
 	return snapshot
 }
@@ -260,6 +275,7 @@ func (a *analysisCoordinator) Reset() {
 	}
 	a.mu.Lock()
 	a.entries = make(map[int]*analysisEntry)
+	a.notifyLocked()
 	store := a.store
 	a.mu.Unlock()
 
@@ -280,6 +296,7 @@ func (a *analysisCoordinator) UpdateConfig(cfg config.Config) {
 	if a.config == "" {
 		a.config = sig
 		snapshot := a.persistLocked()
+		a.notifyLocked()
 		store := a.store
 		a.mu.Unlock()
 		if store != nil && snapshot != nil {
@@ -290,12 +307,14 @@ func (a *analysisCoordinator) UpdateConfig(cfg config.Config) {
 		return
 	}
 	if a.config == sig {
+		a.notifyLocked()
 		a.mu.Unlock()
 		return
 	}
 
 	a.entries = make(map[int]*analysisEntry)
 	a.config = sig
+	a.notifyLocked()
 	store := a.store
 	a.mu.Unlock()
 
@@ -323,11 +342,13 @@ func (a *analysisCoordinator) bootstrap(cfg config.Config) {
 			log.Printf("httpserver: remove analysis cache: %v", err)
 		}
 		a.config = sig
+		a.notifyLocked()
 		return
 	}
 
 	if persisted == nil {
 		a.config = sig
+		a.notifyLocked()
 		return
 	}
 
@@ -337,6 +358,7 @@ func (a *analysisCoordinator) bootstrap(cfg config.Config) {
 			log.Printf("httpserver: remove analysis cache: %v", err)
 		}
 		a.config = sig
+		a.notifyLocked()
 		return
 	}
 
@@ -348,6 +370,7 @@ func (a *analysisCoordinator) bootstrap(cfg config.Config) {
 			log.Printf("httpserver: remove analysis cache: %v", err)
 		}
 		a.config = sig
+		a.notifyLocked()
 		return
 	}
 
@@ -363,10 +386,12 @@ func (a *analysisCoordinator) bootstrap(cfg config.Config) {
 
 	if persisted.ConfigSignature != "" {
 		a.config = persisted.ConfigSignature
+		a.notifyLocked()
 		return
 	}
 
 	a.config = sig
+	a.notifyLocked()
 }
 
 func (a *analysisCoordinator) persistLocked() *persistedAnalysis {
@@ -388,4 +413,50 @@ func (a *analysisCoordinator) persistLocked() *persistedAnalysis {
 	}
 
 	return snapshot
+}
+
+func (a *analysisCoordinator) Subscribe() chan struct{} {
+	if a == nil {
+		ch := make(chan struct{})
+		close(ch)
+		return ch
+	}
+	ch := make(chan struct{}, 1)
+	a.mu.Lock()
+	a.listeners[ch] = struct{}{}
+	a.mu.Unlock()
+	return ch
+}
+
+func (a *analysisCoordinator) Unsubscribe(ch chan struct{}) {
+	if a == nil || ch == nil {
+		return
+	}
+	a.mu.Lock()
+	if _, ok := a.listeners[ch]; ok {
+		delete(a.listeners, ch)
+		close(ch)
+	}
+	a.mu.Unlock()
+}
+
+func (a *analysisCoordinator) Notify() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.notifyLocked()
+	a.mu.Unlock()
+}
+
+func (a *analysisCoordinator) notifyLocked() {
+	if len(a.listeners) == 0 {
+		return
+	}
+	for ch := range a.listeners {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
