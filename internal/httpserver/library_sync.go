@@ -7,8 +7,9 @@ import (
 )
 
 const (
-	librarySyncInterval   = 45 * time.Second
-	librarySyncBatchLimit = 12
+	librarySyncInterval       = 45 * time.Second
+	librarySyncBatchLimit     = 12
+	librarySyncRequestTimeout = 45 * time.Second
 )
 
 func (s *Server) startLibrarySync() {
@@ -53,15 +54,19 @@ func (s *Server) queueLibraryWork(ctx context.Context, force bool) {
 		return
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	reqCtx, cancel := context.WithTimeout(ctx, librarySyncRequestTimeout)
 	movies, stale, err := s.getRadarrMovies(reqCtx, force)
 	cancel()
 	if err != nil {
+		friendly := friendlyRadarrError(err, librarySyncRequestTimeout)
+		if friendly == "" {
+			friendly = err.Error()
+		}
 		if !stale {
-			log.Printf("httpserver: unable to sync library: %v", err)
+			log.Printf("httpserver: unable to sync library: %s (%v)", friendly, err)
 			return
 		}
-		log.Printf("httpserver: library sync using cached Radarr data due to error: %v", err)
+		log.Printf("httpserver: library sync using cached Radarr data (%s) (%v)", friendly, err)
 	}
 	if len(movies) == 0 {
 		return

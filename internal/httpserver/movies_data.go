@@ -62,12 +62,20 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 			collection.Message = "Radarr is not configured yet. Update settings to connect."
 			return collection, errRadarrUnavailable
 		}
+		friendlyErr := friendlyRadarrError(err, 0)
+		if friendlyErr == "" {
+			friendlyErr = err.Error()
+		}
 		if len(movies) == 0 {
-			collection.Message = "Failed to load movies from Radarr: " + err.Error()
+			collection.Message = "Failed to load movies from Radarr: " + friendlyErr
 			return collection, fmt.Errorf("radarr movies: %w", err)
 		}
 		if stale {
-			fallback := "Radarr request failed (" + err.Error() + "). Showing cached library data."
+			fallback := "Radarr request failed"
+			if friendlyErr != "" {
+				fallback += " (" + friendlyErr + ")"
+			}
+			fallback += ". Showing cached library data."
 			if collection.Message != "" {
 				collection.Message = collection.Message + " · " + fallback
 			} else {
@@ -191,6 +199,21 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 	if !nextRetry.IsZero() {
 		collection.Progress.NextRetry = nextRetry.Local().Format("15:04")
+	}
+	backlog := collection.Progress.Pending + collection.Progress.Scheduled
+	remaining := collection.Progress.Total - collection.Progress.Complete
+	if remaining > backlog {
+		backlog = remaining
+	}
+	if analyzer != nil && backlog > 0 {
+		if eta := s.analysis.EstimateRemaining(backlog); eta > 0 {
+			etaSeconds := int(eta / time.Second)
+			if eta%time.Second != 0 {
+				etaSeconds++
+			}
+			collection.Progress.ETASeconds = etaSeconds
+			collection.Progress.ETA = formatApproxDuration(eta)
+		}
 	}
 	collection.QueueDepth = s.analysis.QueueDepth()
 

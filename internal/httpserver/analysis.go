@@ -36,6 +36,9 @@ type analysisCoordinator struct {
 	store     *analysisStore
 	config    string
 	listeners map[chan struct{}]struct{}
+
+	avgDuration     time.Duration
+	durationSamples int
 }
 
 func newAnalysisCoordinator(buffer int, cfg config.Config) *analysisCoordinator {
@@ -62,15 +65,17 @@ func (a *analysisCoordinator) Start(s *Server) {
 }
 
 const (
-	analysisRetryBackoff    = 90 * time.Second
-	analysisRateWindow      = 750 * time.Millisecond
-	analysisMaxRetryBackoff = 5 * time.Minute
+	analysisRetryBackoff     = 90 * time.Second
+	analysisRateWindow       = 750 * time.Millisecond
+	analysisMaxRetryBackoff  = 5 * time.Minute
+	analysisEstimateFallback = analysisRateWindow + 2*time.Second
 )
 
 func (a *analysisCoordinator) worker(s *Server) {
 	limiter := time.NewTicker(analysisRateWindow)
 	defer limiter.Stop()
 	for job := range a.jobs {
+		start := time.Now()
 		<-limiter.C
 
 		analyzer := s.analyzer()
@@ -79,6 +84,7 @@ func (a *analysisCoordinator) worker(s *Server) {
 				Warnings: []string{"metadata service not configured"},
 			}
 			a.complete(job.id, res, errors.New("metadata service not configured"))
+			a.recordJobDuration(time.Since(start))
 			continue
 		}
 
@@ -86,7 +92,31 @@ func (a *analysisCoordinator) worker(s *Server) {
 		res := analyzer.Analyze(ctx, job.movie)
 		cancel()
 		a.complete(job.id, res, nil)
+		a.recordJobDuration(time.Since(start))
 	}
+}
+
+func (a *analysisCoordinator) recordJobDuration(d time.Duration) {
+	if a == nil {
+		return
+	}
+	if d <= 0 {
+		return
+	}
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	const smoothing = 0.2
+
+	if a.durationSamples == 0 {
+		a.avgDuration = d
+	} else {
+		prev := float64(a.avgDuration)
+		curr := float64(d)
+		a.avgDuration = time.Duration((1-smoothing)*prev + smoothing*curr)
+	}
+	a.durationSamples++
 }
 
 func (a *analysisCoordinator) complete(id int, res analyze.Result, err error) {
@@ -254,6 +284,26 @@ func (a *analysisCoordinator) QueueDepth() int {
 	return len(a.jobs)
 }
 
+func (a *analysisCoordinator) EstimateRemaining(backlog int) time.Duration {
+	if a == nil || backlog <= 0 {
+		return 0
+	}
+
+	a.mu.RLock()
+	avg := a.avgDuration
+	samples := a.durationSamples
+	a.mu.RUnlock()
+
+	if avg <= 0 || samples == 0 {
+		avg = analysisEstimateFallback
+	}
+	if avg < analysisRateWindow {
+		avg = analysisRateWindow
+	}
+
+	return time.Duration(backlog) * avg
+}
+
 func (a *analysisCoordinator) EnsureEntry(id int) analysisEntry {
 	if a == nil {
 		return analysisEntry{}
@@ -275,6 +325,8 @@ func (a *analysisCoordinator) Reset() {
 	}
 	a.mu.Lock()
 	a.entries = make(map[int]*analysisEntry)
+	a.avgDuration = 0
+	a.durationSamples = 0
 	a.notifyLocked()
 	store := a.store
 	a.mu.Unlock()
@@ -313,6 +365,8 @@ func (a *analysisCoordinator) UpdateConfig(cfg config.Config) {
 	}
 
 	a.entries = make(map[int]*analysisEntry)
+	a.avgDuration = 0
+	a.durationSamples = 0
 	a.config = sig
 	a.notifyLocked()
 	store := a.store
