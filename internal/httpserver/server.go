@@ -37,6 +37,10 @@ type Server struct {
 	cfg  *config.Config
 	rad  *radarr.Client
 	meta *analyze.Service
+
+	syncCtx    context.Context
+	syncCancel context.CancelFunc
+	syncWG     sync.WaitGroup
 }
 
 // New constructs the HTTP server, loading configuration, templates, and routes.
@@ -51,11 +55,15 @@ func New() (*Server, error) {
 		return nil, err
 	}
 
+	syncCtx, cancel := context.WithCancel(context.Background())
+
 	srv := &Server{
-		router:    http.NewServeMux(),
-		templates: templates,
-		cfg:       cfg,
-		analysis:  newAnalysisCoordinator(256, *cfg),
+		router:     http.NewServeMux(),
+		templates:  templates,
+		cfg:        cfg,
+		analysis:   newAnalysisCoordinator(256, *cfg),
+		syncCtx:    syncCtx,
+		syncCancel: cancel,
 	}
 	if dir := templates.Source(); dir != "" {
 		log.Printf("httpserver: using templates from %s", dir)
@@ -63,6 +71,7 @@ func New() (*Server, error) {
 	srv.registerRoutes()
 	srv.rebuildIntegrations()
 	srv.analysis.Start(srv)
+	srv.startLibrarySync()
 	srv.wrapped = srv.withMiddlewares(srv.router)
 
 	return srv, nil

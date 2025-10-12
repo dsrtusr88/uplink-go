@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -23,6 +24,8 @@ type analysisEntry struct {
 	Result    analyze.Result
 	LastError string
 	Updated   time.Time
+	Attempts  int
+	RetryAt   time.Time
 }
 
 type analysisCoordinator struct {
@@ -56,8 +59,14 @@ func (a *analysisCoordinator) Start(s *Server) {
 	})
 }
 
+const (
+	analysisRetryBackoff    = 90 * time.Second
+	analysisRateWindow      = 750 * time.Millisecond
+	analysisMaxRetryBackoff = 5 * time.Minute
+)
+
 func (a *analysisCoordinator) worker(s *Server) {
-	limiter := time.NewTicker(500 * time.Millisecond)
+	limiter := time.NewTicker(analysisRateWindow)
 	defer limiter.Stop()
 	for job := range a.jobs {
 		<-limiter.C
@@ -71,7 +80,7 @@ func (a *analysisCoordinator) worker(s *Server) {
 			continue
 		}
 
-		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		res := analyzer.Analyze(ctx, job.movie)
 		cancel()
 		a.complete(job.id, res, nil)
@@ -89,17 +98,35 @@ func (a *analysisCoordinator) complete(id int, res analyze.Result, err error) {
 		a.entries[id] = entry
 	}
 	entry.Pending = false
-	entry.Complete = true
 	entry.Result = res
+	entry.Updated = time.Now()
+
+	retryDelay, retryMsg := analysisRetryInfo(res)
 	if err != nil {
 		entry.LastError = err.Error()
-		if !containsWarning(res.Warnings, entry.LastError) {
+		if !containsWarning(entry.Result.Warnings, entry.LastError) {
 			entry.Result.Warnings = append(entry.Result.Warnings, entry.LastError)
+		}
+	} else if retryDelay > 0 {
+		entry.LastError = retryMsg
+		if !containsWarning(entry.Result.Warnings, retryMsg) {
+			entry.Result.Warnings = append(entry.Result.Warnings, retryMsg)
 		}
 	} else {
 		entry.LastError = ""
 	}
-	entry.Updated = time.Now()
+
+	if retryDelay > 0 {
+		if retryDelay > analysisMaxRetryBackoff {
+			retryDelay = analysisMaxRetryBackoff
+		}
+		entry.Complete = false
+		entry.RetryAt = entry.Updated.Add(retryDelay)
+		log.Printf("httpserver: scheduling retry for movie %d in %v due to %s", id, retryDelay, entry.LastError)
+	} else {
+		entry.Complete = true
+		entry.RetryAt = time.Time{}
+	}
 
 	snapshot := a.persistLocked()
 	store := a.store
@@ -121,6 +148,19 @@ func containsWarning(warnings []string, needle string) bool {
 	return false
 }
 
+func analysisRetryInfo(res analyze.Result) (time.Duration, string) {
+	for _, warning := range res.Warnings {
+		lower := strings.ToLower(warning)
+		switch {
+		case strings.Contains(lower, "429"), strings.Contains(lower, "rate limit"):
+			return 2 * time.Minute, warning
+		case strings.Contains(lower, "timeout"), strings.Contains(lower, "context deadline exceeded"):
+			return analysisRetryBackoff, warning
+		}
+	}
+	return 0, ""
+}
+
 func (a *analysisCoordinator) Enqueue(id int, movie analyze.Movie) analysisEntry {
 	if a == nil {
 		return analysisEntry{}
@@ -132,7 +172,20 @@ func (a *analysisCoordinator) Enqueue(id int, movie analyze.Movie) analysisEntry
 		a.entries[id] = entry
 	}
 
-	if entry.Pending || entry.Complete {
+	now := time.Now()
+	if entry.Pending {
+		snapshot := *entry
+		a.mu.Unlock()
+		return snapshot
+	}
+
+	if !entry.RetryAt.IsZero() && entry.RetryAt.After(now) {
+		snapshot := *entry
+		a.mu.Unlock()
+		return snapshot
+	}
+
+	if entry.Complete && entry.RetryAt.IsZero() {
 		snapshot := *entry
 		a.mu.Unlock()
 		return snapshot
@@ -142,7 +195,9 @@ func (a *analysisCoordinator) Enqueue(id int, movie analyze.Movie) analysisEntry
 	entry.Complete = false
 	entry.LastError = ""
 	entry.Result = analyze.Result{}
-	entry.Updated = time.Now()
+	entry.Updated = now
+	entry.RetryAt = time.Time{}
+	entry.Attempts++
 
 	job := analysisJob{id: id, movie: movie}
 	select {
@@ -182,6 +237,21 @@ func (a *analysisCoordinator) QueueDepth() int {
 		return 0
 	}
 	return len(a.jobs)
+}
+
+func (a *analysisCoordinator) EnsureEntry(id int) analysisEntry {
+	if a == nil {
+		return analysisEntry{}
+	}
+	a.mu.Lock()
+	entry, ok := a.entries[id]
+	if !ok {
+		entry = &analysisEntry{}
+		a.entries[id] = entry
+	}
+	snapshot := *entry
+	a.mu.Unlock()
+	return snapshot
 }
 
 func (a *analysisCoordinator) Reset() {

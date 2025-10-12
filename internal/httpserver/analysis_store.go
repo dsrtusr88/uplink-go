@@ -14,7 +14,6 @@ import (
 
 const (
 	analysisStoreVersion = 1
-	analysisStoreDir     = "config"
 	analysisStoreFile    = "analysis_cache.json"
 )
 
@@ -29,7 +28,7 @@ type analysisStore struct {
 }
 
 func newAnalysisStore() *analysisStore {
-	dir := filepath.Join(".", analysisStoreDir)
+	dir := configDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		log.Printf("httpserver: create analysis cache dir: %v", err)
 		return nil
@@ -99,4 +98,13 @@ func configSignature(cfg config.Config) string {
 		strings.TrimSpace(cfg.IMDbKey),
 	}
 	return strings.Join(parts, "|")
+}
+
+func configDir() string {
+	if override := strings.TrimSpace(os.Getenv("UPLINK_CONFIG_PATH")); override != "" {
+		if dir := filepath.Dir(override); dir != "" {
+			return dir
+		}
+	}
+	return filepath.Join(string(os.PathSeparator), "config")
 }
