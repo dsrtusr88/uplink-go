@@ -19,13 +19,14 @@ type analysisJob struct {
 }
 
 type analysisEntry struct {
-	Pending   bool
-	Complete  bool
-	Result    analyze.Result
-	LastError string
-	Updated   time.Time
-	Attempts  int
-	RetryAt   time.Time
+	Pending     bool
+	Complete    bool
+	Result      analyze.Result
+	LastError   string
+	Updated     time.Time
+	Attempts    int
+	RetryAt     time.Time
+	Fingerprint string
 }
 
 type analysisCoordinator struct {
@@ -194,16 +195,16 @@ func analysisRetryInfo(res analyze.Result) (time.Duration, string) {
 	return 0, ""
 }
 
-func (a *analysisCoordinator) Enqueue(id int, movie analyze.Movie) analysisEntry {
-	return a.enqueue(id, movie, false)
+func (a *analysisCoordinator) Enqueue(id int, movie analyze.Movie, fingerprint string) analysisEntry {
+	return a.enqueue(id, movie, fingerprint, false)
 }
 
 // ForceEnqueue bypasses backoff windows and schedules analysis immediately.
-func (a *analysisCoordinator) ForceEnqueue(id int, movie analyze.Movie) analysisEntry {
-	return a.enqueue(id, movie, true)
+func (a *analysisCoordinator) ForceEnqueue(id int, movie analyze.Movie, fingerprint string) analysisEntry {
+	return a.enqueue(id, movie, fingerprint, true)
 }
 
-func (a *analysisCoordinator) enqueue(id int, movie analyze.Movie, force bool) analysisEntry {
+func (a *analysisCoordinator) enqueue(id int, movie analyze.Movie, fingerprint string, force bool) analysisEntry {
 	if a == nil {
 		return analysisEntry{}
 	}
@@ -242,6 +243,7 @@ func (a *analysisCoordinator) enqueue(id int, movie analyze.Movie, force bool) a
 	entry.Updated = now
 	entry.RetryAt = time.Time{}
 	entry.Attempts++
+	entry.Fingerprint = fingerprint
 
 	job := analysisJob{id: id, movie: movie}
 	select {
@@ -435,6 +437,9 @@ func (a *analysisCoordinator) bootstrap(cfg config.Config) {
 			continue
 		}
 		snapshot := entry
+		// Any in-flight jobs were lost during restart. Clear pending state so
+		// the library sync can reschedule the analysis work.
+		snapshot.Pending = false
 		a.entries[id] = &snapshot
 	}
 

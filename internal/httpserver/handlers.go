@@ -461,7 +461,8 @@ func (s *Server) handleMovieAnalyze(w http.ResponseWriter, r *http.Request) {
 		radarrMovie = cloneRadarrMovie(*movie)
 	}
 
-	entry := s.analysis.ForceEnqueue(radarrMovie.ID, toAnalyzeMovie(radarrMovie))
+	fingerprint := analysisFingerprint(radarrMovie)
+	entry := s.analysis.ForceEnqueue(radarrMovie.ID, toAnalyzeMovie(radarrMovie), fingerprint)
 	if s.analysis != nil {
 		s.analysis.Notify()
 	}

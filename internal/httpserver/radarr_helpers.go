@@ -1,7 +1,9 @@
 package httpserver
 
 import (
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dsrtusr88/uplink-go/internal/analyze"
 	"github.com/dsrtusr88/uplink-go/internal/config"
@@ -15,6 +17,33 @@ func toAnalyzeMovie(movie radarr.Movie) analyze.Movie {
 		TmdbID: movie.TmdbID,
 		ImdbID: strings.TrimSpace(movie.ImdbID),
 	}
+}
+
+func analysisFingerprint(movie radarr.Movie) string {
+	parts := []string{
+		strings.TrimSpace(movie.Title),
+		strconv.Itoa(movie.Year),
+		strconv.Itoa(movie.TmdbID),
+		strings.TrimSpace(movie.ImdbID),
+	}
+
+	if !movie.LastInfoSync.IsZero() {
+		parts = append(parts, movie.LastInfoSync.UTC().Format(time.RFC3339Nano))
+	}
+	if movie.MovieFile.ID > 0 {
+		parts = append(parts, strconv.Itoa(movie.MovieFile.ID))
+	}
+	if trimmed := strings.TrimSpace(movie.MovieFile.RelativePath); trimmed != "" {
+		parts = append(parts, trimmed)
+	}
+	if trimmed := strings.TrimSpace(movie.MovieFile.Path); trimmed != "" {
+		parts = append(parts, trimmed)
+	}
+	if movie.MovieFile.Size > 0 {
+		parts = append(parts, strconv.FormatInt(movie.MovieFile.Size, 10))
+	}
+
+	return strings.Join(parts, "|")
 }
 
 func filterRadarrMovies(movies []radarr.Movie, cfg config.Config) ([]radarr.Movie, int) {

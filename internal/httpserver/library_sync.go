@@ -91,9 +91,21 @@ func (s *Server) queueLibraryWork(ctx context.Context, force bool) {
 	queued := 0
 
 	for _, m := range movies {
+		fingerprint := analysisFingerprint(m)
 		entry, ok := entryMap[m.ID]
 		if !ok {
 			entry = s.analysis.EnsureEntry(m.ID)
+			entryMap[m.ID] = entry
+		}
+
+		if entry.Fingerprint != fingerprint {
+			entry = s.analysis.ForceEnqueue(m.ID, toAnalyzeMovie(m), fingerprint)
+			entryMap[m.ID] = entry
+			queued++
+			if queued >= librarySyncBatchLimit {
+				break
+			}
+			continue
 		}
 
 		if entry.Pending {
@@ -106,7 +118,8 @@ func (s *Server) queueLibraryWork(ctx context.Context, force bool) {
 			continue
 		}
 
-		s.analysis.Enqueue(m.ID, toAnalyzeMovie(m))
+		queuedEntry := s.analysis.Enqueue(m.ID, toAnalyzeMovie(m), fingerprint)
+		entryMap[m.ID] = queuedEntry
 		queued++
 		if queued >= librarySyncBatchLimit {
 			break
