@@ -125,6 +125,7 @@ func (s *Server) registerRoutes() {
 	}
 
 	s.router.Handle("/", methodHandler(http.MethodGet, s.handleDashboard))
+	s.router.Handle("/work-status", methodHandler(http.MethodGet, s.handleWorkStatus))
 	s.router.Handle("/movies", methodHandler(http.MethodGet, s.handleMovies))
 	s.router.Handle("/api/movies/status", methodHandler(http.MethodGet, s.handleMoviesStatus))
 	s.router.Handle("/api/movies/stream", methodHandler(http.MethodGet, s.handleMoviesStream))
