@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const defaultHTTPTimeout = 60 * time.Second
+
 // Client is a tiny Radarr API client.
 type Client struct {
 	BaseURL string
@@ -42,7 +44,7 @@ func NewClient(rawBaseURL, apiKey string) (*Client, error) {
 		BaseURL: u.String(),
 		APIKey:  apiKey,
 		HTTP: &http.Client{
-			Timeout: 15 * time.Second,
+			Timeout: defaultHTTPTimeout,
 		},
 	}, nil
 }
@@ -89,7 +91,7 @@ func (c *Client) do(ctx context.Context, method, resource string, query map[stri
 		return errors.New("radarr client is nil")
 	}
 	if c.HTTP == nil {
-		c.HTTP = &http.Client{Timeout: 15 * time.Second}
+		c.HTTP = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 
 	url, err := c.buildURL(resource, query)
