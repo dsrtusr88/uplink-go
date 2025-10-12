@@ -109,7 +109,11 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 			HasFile: m.HasFile,
 		}
 		if collection.RadarrBaseURL != "" {
-			row.RadarrLink = fmt.Sprintf("%s/movie/%d", collection.RadarrBaseURL, m.ID)
+			identifier := m.ID
+			if m.TmdbID != 0 {
+				identifier = m.TmdbID
+			}
+			row.RadarrLink = fmt.Sprintf("%s/movie/%d", collection.RadarrBaseURL, identifier)
 		}
 
 		if analyzer != nil {
