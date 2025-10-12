@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   analyze-and-fix:
-    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'pull_request' && !startsWith(github.event.workflow_run.head_branch, 'codex/fix-') }}
+    if: ${{ github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'pull_request' }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out the repo
@@ -23,7 +23,36 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.event.workflow_run.head_sha }}
 
+      - name: Determine fixer branch and retry window
+        id: meta
+        run: |
+          HEAD_BRANCH="${{ github.event.workflow_run.head_branch }}"
+          if [[ "$HEAD_BRANCH" == codex/fix-* ]]; then
+            FIX_BRANCH="$HEAD_BRANCH"
+          else
+            FIX_BRANCH="codex/fix-$HEAD_BRANCH"
+          fi
+
+          git fetch origin "$FIX_BRANCH" || true
+          ATTEMPTS=0
+          if git show-ref --verify --quiet "refs/remotes/origin/$FIX_BRANCH"; then
+            ATTEMPTS=$(git rev-list --count --author='codex-bot' --grep='Codex: automatic fix' "origin/$FIX_BRANCH")
+          fi
+
+          MAX_ATTEMPTS=3
+          CONTINUE=true
+          if [ "$ATTEMPTS" -ge "$MAX_ATTEMPTS" ]; then
+            CONTINUE=false
+            echo "Reached max fixer attempts ($ATTEMPTS). Skipping automated fix."
+          fi
+
+          echo "fix_branch=$FIX_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "attempts=$ATTEMPTS" >> "$GITHUB_OUTPUT"
+          echo "max_attempts=$MAX_ATTEMPTS" >> "$GITHUB_OUTPUT"
+          echo "continue=$CONTINUE" >> "$GITHUB_OUTPUT"
+
       - name: Install deps
+        if: steps.meta.outputs.continue == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y jq
@@ -32,6 +61,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_BOT_TOKEN }}
 
       - name: Download failing run logs
+        if: steps.meta.outputs.continue == 'true'
         run: |
           RUN_ID="${{ github.event.workflow_run.id }}"
           gh run download "$RUN_ID" --dir logs --repo "${{ github.repository }}" || true
@@ -39,6 +69,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_BOT_TOKEN }}
 
       - name: Build context for LLM
+        if: steps.meta.outputs.continue == 'true'
         id: ctx
         run: |
           LOG_SNIPPET=$(find logs -type f -name "*.txt" -print0 2>/dev/null | xargs -0 -I{} sh -c 'tail -n 300 "{}"' | tail -n 600 || true)
@@ -48,6 +79,7 @@ jobs:
 
       - name: Ask LLM for a git patch
         id: llm
+        if: steps.meta.outputs.continue == 'true'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
@@ -87,27 +119,30 @@ JSON
           echo "has_patch=true" >> $GITHUB_OUTPUT
 
       - name: Apply patch (if any)
-        if: steps.llm.outputs.has_patch == 'true'
+        if: steps.meta.outputs.continue == 'true' && steps.llm.outputs.has_patch == 'true'
+        env:
+          FIX_BRANCH: ${{ steps.meta.outputs.fix_branch }}
         run: |
           git config user.name "codex-bot"
           git config user.email "codex-bot@users.noreply.github.com"
-          git checkout -B codex/fix-${{ github.run_id }}
+          git checkout -B "$FIX_BRANCH"
           git apply -p0 --whitespace=fix fix.diff
           git add -A
           git commit -m "Codex: automatic fix for failing CI (#${{ github.event.workflow_run.run_number }})" || true
-          git push -f origin HEAD
+          git push origin HEAD:"$FIX_BRANCH"
 
       - name: Open or update PR and auto-merge
-        if: steps.llm.outputs.has_patch == 'true'
+        if: steps.meta.outputs.continue == 'true' && steps.llm.outputs.has_patch == 'true'
         env:
           GH_TOKEN: ${{ secrets.GH_BOT_TOKEN }}
+          FIX_BRANCH: ${{ steps.meta.outputs.fix_branch }}
         run: |
           TITLE="Codex: Fix failing CI run ${{ github.event.workflow_run.run_number }}"
-          PR_NUMBER=$(gh pr list --head "codex/fix-${{ github.run_id }}" --json number --jq '.[0].number' || true)
+          PR_NUMBER=$(gh pr list --head "$FIX_BRANCH" --json number --jq '.[0].number' || true)
           if [ -z "$PR_NUMBER" ]; then
-            gh pr create --title "$TITLE" --body "Automated fix for CI failure. Triggered by workflow_run." --base main --head "codex/fix-${{ github.run_id }}"
+            gh pr create --title "$TITLE" --body "Automated fix for CI failure. Triggered by workflow_run." --base main --head "$FIX_BRANCH"
           else
             gh pr edit "$PR_NUMBER" --title "$TITLE"
           fi
-          PR_NUMBER=$(gh pr list --head "codex/fix-${{ github.run_id }}" --json number --jq '.[0].number')
+          PR_NUMBER=$(gh pr list --head "$FIX_BRANCH" --json number --jq '.[0].number')
           gh pr merge "$PR_NUMBER" --auto --squash
