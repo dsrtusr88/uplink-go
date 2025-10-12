@@ -43,6 +43,12 @@ type Server struct {
 	syncWG     sync.WaitGroup
 	syncMu     sync.RWMutex
 	syncPaused bool
+
+	moviesMu           sync.Mutex
+	moviesCache        []radarr.Movie
+	moviesCacheFetched time.Time
+	moviesLastAttempt  time.Time
+	moviesCacheErr     error
 }
 
 // New constructs the HTTP server, loading configuration, templates, and routes.
