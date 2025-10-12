@@ -20,49 +20,101 @@ import (
 )
 
 const (
-	defaultPort     = "8055"
+	// DefaultPort exposes the canonical port the UI binds to when PORT is unset.
+	DefaultPort = "8055"
+
 	templateDirEnv  = "TEMPLATE_DIR"
 	templatePattern = "*.tmpl"
 )
 
-// Server owns the router, templates, config and optional Radarr/metadata clients.
+// Server orchestrates routing, templates, configuration and downstream clients.
 type Server struct {
-	mu      sync.RWMutex
-	mux     *http.ServeMux
-	handler http.Handler
-	tpl     *template.Template
-	cfg     *config.Config
-	rad     *radarr.Client
-	meta    *analyze.Service
+	router    *http.ServeMux
+	wrapped   http.Handler
+	templates *template.Template
+
+	mu   sync.RWMutex
+	cfg  *config.Config
+	rad  *radarr.Client
+	meta *analyze.Service
 }
 
-// New builds a server, loads templates & config, and wires routes.
+// New constructs the HTTP server, loading configuration, templates, and routes.
 func New() (*Server, error) {
-	// Load config (from file/env)
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load config: %w", err)
 	}
 
-	tpl, err := parseTemplates()
+	templates, err := loadTemplates()
 	if err != nil {
 		return nil, err
 	}
 
-	mux := http.NewServeMux()
+	srv := &Server{
+		router:    http.NewServeMux(),
+		templates: templates,
+		cfg:       cfg,
+	}
+	srv.registerRoutes()
+	srv.rebuildIntegrations()
+	srv.wrapped = srv.withMiddlewares(srv.router)
 
-	s := &Server{
-		mux: mux,
-		tpl: tpl,
-		cfg: cfg,
+	return srv, nil
+}
+
+// Handler exposes the fully wrapped handler chain.
+func (s *Server) Handler() http.Handler {
+	if s.wrapped != nil {
+		return s.wrapped
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+	})
+}
+
+// Router returns the bare mux for callers that want to mount custom middleware.
+func (s *Server) Router() http.Handler {
+	if s.router != nil {
+		return s.router
+	}
+	return http.NewServeMux()
+}
+
+// ServeHTTP lets Server satisfy http.Handler directly.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.Handler().ServeHTTP(w, r)
+}
+
+// ResolvePort returns the port to bind to, preferring PORT and falling back to DefaultPort.
+func ResolvePort() string {
+	if p := strings.TrimSpace(os.Getenv("PORT")); p != "" {
+		return p
+	}
+	return DefaultPort
+}
+
+// ListenAddr returns the address string suitable for net/http servers.
+func ListenAddr() string {
+	port := ResolvePort()
+	if strings.HasPrefix(port, ":") {
+		return port
+	}
+	return ":" + port
+}
+
+func (s *Server) registerRoutes() {
+	if s.router == nil {
+		s.router = http.NewServeMux()
 	}
 
-	// Build clients based on existing config.
-	s.rebuildIntegrations()
-
-	mux.Handle("/", methodHandler(http.MethodGet, s.handleDashboard))
-	mux.Handle("/movies", methodHandler(http.MethodGet, s.handleMovies))
-	mux.Handle("/settings", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.router.Handle("/", methodHandler(http.MethodGet, s.handleDashboard))
+	s.router.Handle("/movies", methodHandler(http.MethodGet, s.handleMovies))
+	s.router.Handle("/healthz", methodHandler(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	s.router.Handle("/settings", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
 			s.handleSettingsGet(w, r)
@@ -72,121 +124,16 @@ func New() (*Server, error) {
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
 	}))
-	mux.Handle("/healthz", methodHandler(http.MethodGet, func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte("ok"))
-	}))
-
-	s.handler = s.withMiddlewares(mux)
-
-	return s, nil
 }
 
-// Router exposes the http handler so main() can serve it.
-func (s *Server) Router() http.Handler {
-	return s.handler
+func (s *Server) withMiddlewares(next http.Handler) http.Handler {
+	return recoverMiddleware(logMiddleware(mwNoCache(next)))
 }
 
-// Handler mirrors Router to maintain backwards compatibility with previous
-// integration points and to make it obvious that Server implements http.Handler.
-func (s *Server) Handler() http.Handler {
-	return s.handler
-}
-
-// ServeHTTP delegates to the composed handler so *Server satisfies
-// http.Handler directly.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if s.handler == nil {
-		http.NotFound(w, r)
-		return
-	}
-	s.handler.ServeHTTP(w, r)
-}
-
-func parseTemplates() (*template.Template, error) {
-	dir, err := findTemplateDir()
-	if err != nil {
-		return nil, err
-	}
-
-	pattern := filepath.Join(dir, templatePattern)
-	tpl, err := template.ParseGlob(pattern)
-	if err != nil {
-		return nil, fmt.Errorf("parse templates in %s: %w", dir, err)
-	}
-
-	log.Printf("httpserver: using templates from %s", dir)
-	return tpl, nil
-}
-
-func findTemplateDir() (string, error) {
-	checked := make([]string, 0, 3)
-
-	if envDir := strings.TrimSpace(os.Getenv(templateDirEnv)); envDir != "" {
-		if info, err := os.Stat(envDir); err == nil && info.IsDir() {
-			return envDir, nil
-		}
-		checked = append(checked, envDir)
-	}
-
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Join(filepath.Dir(exe), "web", "templates")
-		if info, err := os.Stat(dir); err == nil && info.IsDir() {
-			return dir, nil
-		}
-		checked = append(checked, dir)
-	}
-
-	defaultDir := filepath.Join("web", "templates")
-	if info, err := os.Stat(defaultDir); err == nil && info.IsDir() {
-		return defaultDir, nil
-	}
-	checked = append(checked, defaultDir)
-
-	if len(checked) == 0 {
-		return "", fmt.Errorf("no template search paths configured")
-	}
-
-	return "", fmt.Errorf("unable to locate templates, looked in: %s", strings.Join(checked, ", "))
-}
-
-// mwNoCache disables client-side caching so UI updates show immediately.
-func mwNoCache(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
-		w.Header().Set("Pragma", "no-cache")
-		w.Header().Set("Expires", "0")
-		w.Header().Set("Surrogate-Control", "no-store")
-		next.ServeHTTP(w, r)
-	})
-}
-
-// rebuildRadarr (re)creates a Radarr client from current config (if present).
 func (s *Server) rebuildIntegrations() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	if s.cfg != nil && s.cfg.RadarrURL != "" && s.cfg.RadarrKey != "" {
-		c, err := radarr.NewClient(s.cfg.RadarrURL, s.cfg.RadarrKey)
-		if err != nil {
-			log.Printf("radarr: not configured correctly yet: %v", err)
-			s.rad = nil
-		} else {
-			s.rad = c
-		}
-	} else {
-		s.rad = nil
-	}
-
-	var tmdbClient *tmdb.Client
-	if s.cfg != nil && s.cfg.TMDBKey != "" {
-		tmdbClient = tmdb.NewClient(s.cfg.TMDBKey)
-	}
-	var omdbClient *omdb.Client
-	if s.cfg != nil && s.cfg.OMDBKey != "" {
-		omdbClient = omdb.NewClient(s.cfg.OMDBKey)
-	}
-	s.meta = analyze.NewService(tmdbClient, omdbClient)
+	s.rebuildIntegrationsLocked()
 }
 
 func (s *Server) radarrClient() *radarr.Client {
@@ -210,40 +157,50 @@ func (s *Server) configCopy() config.Config {
 	return *s.cfg
 }
 
-func (s *Server) updateConfig(updater func(cfg *config.Config)) error {
+func (s *Server) updateConfig(update func(cfg *config.Config)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.cfg == nil {
 		s.cfg = &config.Config{}
 	}
-	updater(s.cfg)
+	update(s.cfg)
 	if err := s.cfg.Save(); err != nil {
 		return err
 	}
 
-	// Recreate clients using updated config.
-	var radClient *radarr.Client
-	var err error
+	s.rebuildIntegrationsLocked()
+	return nil
+}
+
+func (s *Server) rebuildIntegrationsLocked() {
+	s.rad = nil
+	s.meta = nil
+
+	if s.cfg == nil {
+		return
+	}
+
 	if s.cfg.RadarrURL != "" && s.cfg.RadarrKey != "" {
-		radClient, err = radarr.NewClient(s.cfg.RadarrURL, s.cfg.RadarrKey)
+		client, err := radarr.NewClient(s.cfg.RadarrURL, s.cfg.RadarrKey)
 		if err != nil {
 			log.Printf("radarr: %v", err)
-			radClient = nil
+		} else {
+			s.rad = client
 		}
 	}
+
 	var tmdbClient *tmdb.Client
 	if s.cfg.TMDBKey != "" {
 		tmdbClient = tmdb.NewClient(s.cfg.TMDBKey)
 	}
+
 	var omdbClient *omdb.Client
 	if s.cfg.OMDBKey != "" {
 		omdbClient = omdb.NewClient(s.cfg.OMDBKey)
 	}
 
-	s.rad = radClient
 	s.meta = analyze.NewService(tmdbClient, omdbClient)
-	return nil
 }
 
 func (s *Server) testRadarr(ctx context.Context) (bool, string) {
@@ -262,25 +219,66 @@ func (s *Server) testRadarr(ctx context.Context) (bool, string) {
 	return true, "Connected to Radarr " + status.Version
 }
 
-// Optional helper for selecting a port from env (default 8055).
-func Port() string {
-	if p := os.Getenv("PORT"); p != "" {
-		return p
+func loadTemplates() (*template.Template, error) {
+	var errorsList []string
+	for _, dir := range candidateTemplateDirs() {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+
+		pattern := filepath.Join(dir, templatePattern)
+		tpl, err := template.ParseGlob(pattern)
+		if err == nil {
+			log.Printf("httpserver: using templates from %s", dir)
+			return tpl, nil
+		}
+		errorsList = append(errorsList, fmt.Sprintf("%s: %v", dir, err))
 	}
-	return defaultPort
+
+	if len(errorsList) == 0 {
+		return nil, fmt.Errorf("httpserver: no template directories located; checked %s", strings.Join(candidateTemplateDirs(), ", "))
+	}
+	return nil, fmt.Errorf("httpserver: unable to parse templates (%s)", strings.Join(errorsList, "; "))
 }
 
-// Optional http.Server builder if you need it in main():
-func HTTPServer(h http.Handler) *http.Server {
-	return &http.Server{
-		Addr:              ":" + Port(),
-		Handler:           h,
-		ReadHeaderTimeout: 10 * time.Second,
+func candidateTemplateDirs() []string {
+	dirs := []string{}
+	if envDir := strings.TrimSpace(os.Getenv(templateDirEnv)); envDir != "" {
+		dirs = append(dirs, envDir)
 	}
+	if exe, err := os.Executable(); err == nil {
+		dirs = append(dirs, filepath.Join(filepath.Dir(exe), "web", "templates"))
+	}
+	dirs = append(dirs, filepath.Join("web", "templates"))
+	return dedupeStrings(dirs)
 }
 
-func (s *Server) withMiddlewares(h http.Handler) http.Handler {
-	return recoverMiddleware(logMiddleware(mwNoCache(h)))
+func dedupeStrings(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
+// mwNoCache disables client-side caching so UI updates are immediately visible.
+func mwNoCache(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
+		w.Header().Set("Pragma", "no-cache")
+		w.Header().Set("Expires", "0")
+		w.Header().Set("Surrogate-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
 }
 
 func logMiddleware(next http.Handler) http.Handler {

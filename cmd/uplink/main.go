@@ -1,69 +1,43 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
-	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/dsrtusr88/uplink-go/internal/httpserver"
 )
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	srv, err := httpserver.New()
 	if err != nil {
 		log.Fatalf("init http server: %v", err)
 	}
 
-	h := extractHandler(srv)
-	addr := ":" + getenv("PORT", "8055")
-
-	log.Printf("listening on %s", addr)
-	log.Fatal(http.ListenAndServe(addr, h))
-}
-
-// -------- helpers --------
-
-func getenv(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return def
-}
-
-// extractHandler obtains an http.Handler from the returned server while
-// remaining tolerant to different implementations that may expose Handler or
-// Router accessors.
-func extractHandler(srv any) http.Handler {
-	if srv == nil {
-		log.Fatal("httpserver.New() returned a nil server")
+	httpSrv := &http.Server{
+		Addr:              httpserver.ListenAddr(),
+		Handler:           srv,
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	if h, ok := srv.(http.Handler); ok && h != nil {
-		return h
-	}
-
-	type handlerProvider interface{ Handler() http.Handler }
-	if hp, ok := srv.(handlerProvider); ok {
-		if hp == nil {
-			log.Fatal("httpserver.New() returned a nil server")
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("http shutdown: %v", err)
 		}
-		if h := hp.Handler(); h != nil {
-			return h
-		}
-		log.Fatal("httpserver.Server Handler() returned nil")
-	}
+	}()
 
-	type routerProvider interface{ Router() http.Handler }
-	if rp, ok := srv.(routerProvider); ok {
-		if rp == nil {
-			log.Fatal("httpserver.New() returned a nil server")
-		}
-		if h := rp.Router(); h != nil {
-			return h
-		}
-		log.Fatal("httpserver.Server Router() returned nil")
+	log.Printf("listening on %s", httpSrv.Addr)
+	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("serve http: %v", err)
 	}
-
-	log.Fatal("httpserver.Server doesn't expose an http.Handler. Add a Handler() or Router() method.")
-	return nil
 }

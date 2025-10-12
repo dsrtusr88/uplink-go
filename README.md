@@ -1,32 +1,18 @@
 # uplink-go
 
-uplink-go is a small Go web application that connects to a local Radarr
-instance, builds an index of your library, and flags movies whose metadata from
-TMDB or IMDB/OMDb marks them as adult content. The UI follows the dark, elegant
-style of the autobrr family of apps and is served directly from the Go binary,
-making it easy to deploy anywhere.
+uplink-go is a self-hosted dashboard for keeping an eye on your Radarr library.
+It talks directly to your Radarr instance, builds a searchable catalogue of your
+movies, and cross-references each title with TMDB and OMDb/IMDB so adult content
+is easy to spot. The UI borrows the clean, dark aesthetic of the autobrr family
+of apps and is served directly by the Go binary.
 
-## Features
+## Quick start
 
-* 🔌 **Radarr connectivity check** – supply your Radarr URL and API key and the
-  app will confirm the connection instantly.
-* 🎬 **Library index** – fetches the movie catalogue from Radarr and displays it
-  in an interactive table.
-* 🚨 **Adult-content detection** – queries TMDB and OMDb/IMDB to flag titles
-  marked as pornography or erotica.
-* 🌓 **Autobrr-inspired UI** – responsive, dark themed interface that works well
-  on desktops and tablets.
-* ⚙️ **8055 by default** – the HTTP server listens on port `8055` unless
-  overridden, so navigating to `http://localhost:8055` reaches the dashboard
-  immediately inside the container.
-
-## Running the app
-
-### Docker / Unraid
+### Docker / Compose
 
 ```bash
-mkdir -p /mnt/user/appdata/uplink-go
-cat >/mnt/user/appdata/uplink-go/docker-compose.yml <<'YML'
+mkdir -p uplink-go && cd uplink-go
+cat <<'YML' > docker-compose.yml
 services:
   uplink-go:
     image: ghcr.io/dsrtusr88/uplink-go:latest
@@ -37,57 +23,63 @@ services:
       - ./data:/data
     restart: unless-stopped
 YML
-cd /mnt/user/appdata/uplink-go
-docker compose pull
+
 docker compose up -d
 ```
 
-Visit `http://localhost:8055` (or the host you mapped) to access the web UI and
-complete configuration.
+Open [http://localhost:8055](http://localhost:8055) and supply your Radarr URL
+and API key in **Settings**. The app immediately confirms the connection so you
+know the credentials are correct.
 
-### Running locally
+### Local development build
 
 ```bash
 go run ./cmd/uplink
 ```
 
-Set `PORT` if you prefer a different listener port. The binary also honours the
-configuration environment variables listed below, which makes it easy to script
-connections for development or testing.
+The server listens on `:8055` by default. Override the port by exporting
+`PORT`, for example `PORT=9000 go run ./cmd/uplink`.
 
 ## Configuration
 
-You can configure uplink-go either through the **Settings** page in the UI or
-via environment variables at startup. When values are supplied through the UI
-they are persisted to `./data/config.yaml` (or the directory mounted to
-`/data` inside the container) so they survive restarts.
+The application keeps a small YAML file at `./data/config.yaml`. You can edit it
+through the web UI or by providing environment variables when starting the
+binary.
 
-| Setting / Env Var        | Description                                                     |
-| ------------------------ | --------------------------------------------------------------- |
-| `Radarr URL` / `RADARR_URL`   | Base URL to your Radarr instance, e.g. `http://localhost:7878`. |
-| `Radarr API Key` / `RADARR_APIKEY` | API key from Radarr → Settings → General.                          |
-| `TMDB API Key` / `TMDB_APIKEY`     | Required to read the `adult` flag from The Movie Database.         |
-| `OMDb API Key` / `OMDB_APIKEY`     | Optional fallback for IMDB metadata when TMDB is unavailable.      |
+| Setting (env) | Description |
+| ------------- | ----------- |
+| `RADARR_URL` | Base URL for Radarr, e.g. `http://localhost:7878`. |
+| `RADARR_APIKEY` | API key from Radarr → Settings → General. |
+| `TMDB_APIKEY` | Enables TMDB lookups for adult flag detection. |
+| `OMDB_APIKEY` | Optional IMDB metadata fallback when TMDB is unavailable. |
 
-After saving the settings, the app pings Radarr and shows a confirmation banner
-so you immediately know whether the connection succeeded. The **Library** page
-then retrieves your Radarr catalogue and marks anything identified as adult
-content, along with the metadata source that triggered the warning.
+Template overrides are also supported. Point `TEMPLATE_DIR` at a directory that
+contains the `.tmpl` files and the server will load them instead of the bundled
+assets.
 
-### Template overrides
+## Features at a glance
 
-By default templates are loaded from `web/templates`. If you want to override or
-customise them without modifying the binary, set the `TEMPLATE_DIR`
-environment variable to point at an alternative directory before starting the
-app.
+* ✅ Radarr connectivity test with instant feedback.
+* 🎬 Library table that highlights adult content and its source metadata.
+* 🌓 Responsive, autobrr-inspired layout served directly from Go templates.
+* 🔐 Configuration persists between restarts via the `./data` volume.
+
+## Architecture notes
+
+* `internal/radarr`, `internal/tmdb`, and `internal/omdb` are lightweight
+  clients around the respective APIs.
+* `internal/analyze` coordinates metadata lookups and produces the adult-content
+  verdicts consumed by the UI.
+* `internal/httpserver` hosts the UI, template rendering, and configuration
+  lifecycle.
 
 ## Development
 
-Standard Go tooling works as expected:
+Standard Go tooling works out of the box:
 
 ```bash
 go test ./...
 ```
 
-The repository has no external dependencies beyond the Go standard library, so
-builds complete quickly.
+The repository currently depends only on the Go standard library, so builds are
+fast and hermetic.
