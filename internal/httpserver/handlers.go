@@ -2,9 +2,7 @@ package httpserver
 
 import (
 	"context"
-	"html/template"
 	"net/http"
-	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +14,18 @@ import (
 type flash struct {
 	Kind    string
 	Message string
+}
+
+type page struct {
+	Title    string
+	Template string
+	Flash    *flash
+	Data     any
+}
+
+func (s *Server) render(w http.ResponseWriter, p page) error {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	return s.templates.Render(w, p)
 }
 
 // -- Dashboard --
@@ -35,7 +45,7 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		MetadataConfigured: s.analyzer() != nil,
 	}
 
-	if err := s.executeTemplate(w, "dashboard.content", d); err != nil {
+	if err := s.render(w, page{Title: d.Title, Template: "dashboard.content", Flash: d.Flash, Data: d}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -70,7 +80,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	client := s.radarrClient()
 	if client == nil {
 		d.Message = "Radarr is not configured yet. Update settings to connect."
-		if err := s.executeTemplate(w, "movies.content", d); err != nil {
+		if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 		return
@@ -82,7 +92,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	movies, err := client.Movies(ctx)
 	if err != nil {
 		d.Message = "Failed to load movies from Radarr: " + err.Error()
-		if err := s.executeTemplate(w, "movies.content", d); err != nil {
+		if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 		}
 		return
@@ -137,7 +147,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		d.Message = "No adult content detected in your library."
 	}
 
-	if err := s.executeTemplate(w, "movies.content", d); err != nil {
+	if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -162,7 +172,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		OMDBKey:   cfg.OMDBKey,
 	}
 
-	if err := s.executeTemplate(w, "settings.content", d); err != nil {
+	if err := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -218,69 +228,8 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	if err := s.executeTemplate(w, "settings.content", d); err != nil {
+	if err := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d}); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-}
-
-// -- helpers --
-
-func (s *Server) executeTemplate(w http.ResponseWriter, content string, data any) error {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	var body strings.Builder
-	if err := s.tpl.ExecuteTemplate(&body, content, data); err != nil {
-		return err
-	}
-	layoutData := struct {
-		Title string
-		Flash *flash
-		Body  template.HTML
-	}{
-		Title: extractTitle(data),
-		Flash: extractFlash(data),
-		Body:  template.HTML(body.String()),
-	}
-	return s.tpl.ExecuteTemplate(w, "layout.tmpl", layoutData)
-}
-
-func extractTitle(data any) string {
-	rv := reflect.ValueOf(data)
-	if !rv.IsValid() {
-		return ""
-	}
-	if rv.Kind() == reflect.Pointer && !rv.IsNil() {
-		rv = rv.Elem()
-	}
-	if rv.Kind() != reflect.Struct {
-		return ""
-	}
-	field := rv.FieldByName("Title")
-	if field.IsValid() && field.Kind() == reflect.String {
-		return field.String()
-	}
-	return ""
-}
-
-func extractFlash(data any) *flash {
-	rv := reflect.ValueOf(data)
-	if !rv.IsValid() {
-		return nil
-	}
-	if rv.Kind() == reflect.Pointer && !rv.IsNil() {
-		rv = rv.Elem()
-	}
-	if rv.Kind() != reflect.Struct {
-		return nil
-	}
-	field := rv.FieldByName("Flash")
-	if !field.IsValid() {
-		return nil
-	}
-	if field.Kind() == reflect.Pointer && !field.IsNil() {
-		if f, ok := field.Interface().(*flash); ok {
-			return f
-		}
-	}
-	return nil
 }
