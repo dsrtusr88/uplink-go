@@ -1,7 +1,11 @@
 package radarr
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -42,6 +46,23 @@ func NewClient(rawBaseURL, apiKey string) (*Client, error) {
 	}, nil
 }
 
+// SystemStatus represents Radarr's /system/status payload subset.
+type SystemStatus struct {
+	Version      string `json:"version"`
+	InstanceName string `json:"instanceName"`
+}
+
+// Movie contains the subset of Radarr movie fields used by the app.
+type Movie struct {
+	ID      int      `json:"id"`
+	Title   string   `json:"title"`
+	Year    int      `json:"year"`
+	TmdbID  int      `json:"tmdbId"`
+	ImdbID  string   `json:"imdbId"`
+	Genres  []string `json:"genres"`
+	HasFile bool     `json:"hasFile"`
+}
+
 // buildURL appends a resource path and adds the apikey query param.
 func (c *Client) buildURL(p string, q map[string]string) (string, error) {
 	u, err := url.Parse(c.BaseURL)
@@ -59,4 +80,62 @@ func (c *Client) buildURL(p string, q map[string]string) (string, error) {
 	u.RawQuery = qq.Encode()
 
 	return u.String(), nil
+}
+
+func (c *Client) do(ctx context.Context, method, resource string, query map[string]string, out any) error {
+	if c == nil {
+		return errors.New("radarr client is nil")
+	}
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{Timeout: 15 * time.Second}
+	}
+
+	url, err := c.buildURL(resource, query)
+	if err != nil {
+		return err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
+	if err != nil {
+		return fmt.Errorf("new request: %w", err)
+	}
+
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("radarr request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return fmt.Errorf("radarr %s returned %d: %s", resource, resp.StatusCode, string(body))
+	}
+
+	if out == nil {
+		return nil
+	}
+
+	dec := json.NewDecoder(resp.Body)
+	if err := dec.Decode(out); err != nil {
+		return fmt.Errorf("decode response: %w", err)
+	}
+	return nil
+}
+
+// SystemStatus fetches Radarr's /system/status endpoint to confirm connectivity.
+func (c *Client) SystemStatus(ctx context.Context) (*SystemStatus, error) {
+	var status SystemStatus
+	if err := c.do(ctx, http.MethodGet, "system/status", nil, &status); err != nil {
+		return nil, err
+	}
+	return &status, nil
+}
+
+// Movies returns the configured library movies from Radarr.
+func (c *Client) Movies(ctx context.Context) ([]Movie, error) {
+	var movies []Movie
+	if err := c.do(ctx, http.MethodGet, "movie", nil, &movies); err != nil {
+		return nil, err
+	}
+	return movies, nil
 }
