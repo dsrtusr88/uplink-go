@@ -1,83 +1,226 @@
 package httpserver
 
 import (
-	"html/template"
+	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
-
+	"github.com/dsrtusr88/uplink-go/internal/analyze"
 	"github.com/dsrtusr88/uplink-go/internal/config"
+	"github.com/dsrtusr88/uplink-go/internal/omdb"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
+	"github.com/dsrtusr88/uplink-go/internal/tmdb"
 )
 
-// Server owns the router, templates, config and optional Radarr client.
+const (
+	// DefaultPort exposes the canonical port the UI binds to when PORT is unset.
+	DefaultPort = "8055"
+
+	templateDirEnv  = "TEMPLATE_DIR"
+	templatePattern = "*.tmpl"
+)
+
+// Server orchestrates routing, templates, configuration and downstream clients.
 type Server struct {
-	r   *chi.Mux
-	tpl *template.Template
-	cfg *config.Config
-	rad *radarr.Client
+	router    *http.ServeMux
+	wrapped   http.Handler
+	templates *templateStore
+
+	mu   sync.RWMutex
+	cfg  *config.Config
+	rad  *radarr.Client
+	meta *analyze.Service
 }
 
-// New builds a server, loads templates & config, and wires routes.
+// New constructs the HTTP server, loading configuration, templates, and routes.
 func New() (*Server, error) {
-	// Load config (from file/env)
 	cfg, err := config.Load()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("load config: %w", err)
 	}
 
-	// Parse templates: expects tmpl files under web/templates
-	// (layout.tmpl + others like dashboard.tmpl, movies.tmpl, settings.tmpl)
-	tmplDir := filepath.Join("web", "templates")
-	tpl, err := template.ParseGlob(filepath.Join(tmplDir, "*.tmpl"))
+	templates, err := newTemplateStore()
 	if err != nil {
 		return nil, err
 	}
 
-	s := &Server{
-		r:   chi.NewRouter(),
-		tpl: tpl,
-		cfg: cfg,
+	srv := &Server{
+		router:    http.NewServeMux(),
+		templates: templates,
+		cfg:       cfg,
+	}
+	if dir := templates.Source(); dir != "" {
+		log.Printf("httpserver: using templates from %s", dir)
+	}
+	srv.registerRoutes()
+	srv.rebuildIntegrations()
+	srv.wrapped = srv.withMiddlewares(srv.router)
+
+	return srv, nil
+}
+
+// Handler exposes the fully wrapped handler chain.
+func (s *Server) Handler() http.Handler {
+	if s.wrapped != nil {
+		return s.wrapped
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+	})
+}
+
+// Router returns the bare mux for callers that want to mount custom middleware.
+func (s *Server) Router() http.Handler {
+	if s.router != nil {
+		return s.router
+	}
+	return http.NewServeMux()
+}
+
+// ServeHTTP lets Server satisfy http.Handler directly.
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.Handler().ServeHTTP(w, r)
+}
+
+// ResolvePort returns the port to bind to, preferring PORT and falling back to DefaultPort.
+func ResolvePort() string {
+	if p := strings.TrimSpace(os.Getenv("PORT")); p != "" {
+		return p
+	}
+	return DefaultPort
+}
+
+// ListenAddr returns the address string suitable for net/http servers.
+func ListenAddr() string {
+	port := ResolvePort()
+	if strings.HasPrefix(port, ":") {
+		return port
+	}
+	return ":" + port
+}
+
+func (s *Server) registerRoutes() {
+	if s.router == nil {
+		s.router = http.NewServeMux()
 	}
 
-	// If we already have Radarr creds in config, build the client.
-	s.rebuildRadarr()
-
-	// Middleware
-	s.r.Use(middleware.RequestID)
-	s.r.Use(middleware.RealIP)
-	s.r.Use(middleware.Logger)
-	s.r.Use(middleware.Recoverer)
-	s.r.Use(mwNoCache)
-
-	// Routes
-	s.r.Get("/", s.handleDashboard) // GET dashboard
-	s.r.Get("/movies", s.handleMovies)
-
-	// Settings form: GET shows page, POST saves URL/key
-	s.r.Get("/settings", s.handleSettingsGet)
-	s.r.Post("/settings", s.handleSettingsPost)
-
-	// Simple health
-	s.r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
+	s.router.Handle("/", methodHandler(http.MethodGet, s.handleDashboard))
+	s.router.Handle("/movies", methodHandler(http.MethodGet, s.handleMovies))
+	s.router.Handle("/healthz", methodHandler(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
-	})
-
-	return s, nil
+	}))
+	s.router.Handle("/settings", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			s.handleSettingsGet(w, r)
+		case http.MethodPost:
+			s.handleSettingsPost(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	}))
 }
 
-// Router exposes the chi router so main() can serve it.
-func (s *Server) Router() http.Handler {
-	return s.r
+func (s *Server) withMiddlewares(next http.Handler) http.Handler {
+	return recoverMiddleware(logMiddleware(mwNoCache(next)))
 }
 
-// mwNoCache disables client-side caching so UI updates show immediately.
+func (s *Server) rebuildIntegrations() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rebuildIntegrationsLocked()
+}
+
+func (s *Server) radarrClient() *radarr.Client {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.rad
+}
+
+func (s *Server) analyzer() *analyze.Service {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.meta
+}
+
+func (s *Server) configCopy() config.Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.cfg == nil {
+		return config.Config{}
+	}
+	return *s.cfg
+}
+
+func (s *Server) updateConfig(update func(cfg *config.Config)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.cfg == nil {
+		s.cfg = &config.Config{}
+	}
+	update(s.cfg)
+	if err := s.cfg.Save(); err != nil {
+		return err
+	}
+
+	s.rebuildIntegrationsLocked()
+	return nil
+}
+
+func (s *Server) rebuildIntegrationsLocked() {
+	s.rad = nil
+	s.meta = nil
+
+	if s.cfg == nil {
+		return
+	}
+
+	if s.cfg.RadarrURL != "" && s.cfg.RadarrKey != "" {
+		client, err := radarr.NewClient(s.cfg.RadarrURL, s.cfg.RadarrKey)
+		if err != nil {
+			log.Printf("radarr: %v", err)
+		} else {
+			s.rad = client
+		}
+	}
+
+	var tmdbClient *tmdb.Client
+	if s.cfg.TMDBKey != "" {
+		tmdbClient = tmdb.NewClient(s.cfg.TMDBKey)
+	}
+
+	var omdbClient *omdb.Client
+	if s.cfg.OMDBKey != "" {
+		omdbClient = omdb.NewClient(s.cfg.OMDBKey)
+	}
+
+	s.meta = analyze.NewService(tmdbClient, omdbClient)
+}
+
+func (s *Server) testRadarr(ctx context.Context) (bool, string) {
+	client := s.radarrClient()
+	if client == nil {
+		return false, "Radarr is not configured."
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	status, err := client.SystemStatus(ctx)
+	if err != nil {
+		return false, err.Error()
+	}
+	return true, "Connected to Radarr " + status.Version
+}
+
+// mwNoCache disables client-side caching so UI updates are immediately visible.
 func mwNoCache(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
@@ -88,34 +231,37 @@ func mwNoCache(next http.Handler) http.Handler {
 	})
 }
 
-// rebuildRadarr (re)creates a Radarr client from current config (if present).
-func (s *Server) rebuildRadarr() {
-	if s.cfg != nil && s.cfg.RadarrURL != "" && s.cfg.RadarrKey != "" {
-		c, err := radarr.NewClient(s.cfg.RadarrURL, s.cfg.RadarrKey)
-		if err != nil {
-			log.Printf("radarr: not configured correctly yet: %v", err)
-			s.rad = nil
+func logMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		duration := time.Since(start)
+		ip := r.RemoteAddr
+		if xfwd := r.Header.Get("X-Forwarded-For"); xfwd != "" {
+			ip = xfwd
+		}
+		log.Printf("%s %s %s %v", ip, r.Method, r.URL.Path, duration)
+	})
+}
+
+func recoverMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("panic: %v", rec)
+				http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func methodHandler(method string, fn http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != method {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		s.rad = c
-	} else {
-		s.rad = nil
-	}
-}
-
-// Optional helper for selecting a port from env (default 5055).
-func Port() string {
-	if p := os.Getenv("PORT"); p != "" {
-		return p
-	}
-	return "5055"
-}
-
-// Optional http.Server builder if you need it in main():
-func HTTPServer(h http.Handler) *http.Server {
-	return &http.Server{
-		Addr:              ":" + Port(),
-		Handler:           h,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+		fn(w, r)
+	})
 }
