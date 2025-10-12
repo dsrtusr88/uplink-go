@@ -539,19 +539,39 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     let latestStatusRequest = 0;
+    let activeRequestController = null;
+
+    function cancelOngoingRequest() {
+        if (activeRequestController) {
+            try {
+                activeRequestController.abort();
+            } catch (err) {
+                // ignore abort errors
+            }
+            activeRequestController = null;
+        }
+    }
 
     async function fetchStatus() {
         const requestToken = ++latestStatusRequest;
+        cancelOngoingRequest();
+        const controller = new AbortController();
+        activeRequestController = controller;
         try {
             const requestURL = buildStatusURL();
-            const response = await fetch(requestURL.toString(), { headers: { 'Accept': 'application/json' } });
+            const response = await fetch(requestURL.toString(), {
+                headers: { 'Accept': 'application/json' },
+                cache: 'no-store',
+                credentials: 'same-origin',
+                signal: controller.signal,
+            });
             let payload = {};
             try {
                 payload = await response.json();
             } catch (err) {
                 payload = {};
             }
-            if (requestToken !== latestStatusRequest) {
+            if (controller.signal.aborted || requestToken !== latestStatusRequest) {
                 return null;
             }
             if (!response.ok) {
@@ -561,12 +581,16 @@ document.addEventListener('DOMContentLoaded', () => {
             renderStatus(payload);
             return payload;
         } catch (err) {
-            if (requestToken !== latestStatusRequest) {
+            if (controller.signal.aborted || requestToken !== latestStatusRequest) {
                 return null;
             }
             console.error('movies status refresh failed', err);
             handleError('Unable to refresh Radarr status.');
             return null;
+        } finally {
+            if (activeRequestController === controller) {
+                activeRequestController = null;
+            }
         }
     }
 
@@ -688,10 +712,29 @@ document.addEventListener('DOMContentLoaded', () => {
 
     let eventSource = null;
     let retryTimer = null;
+    let pollTimer = null;
+
+    function startPolling() {
+        if (pollTimer) {
+            return;
+        }
+        pollTimer = window.setInterval(() => {
+            if (!document.hidden) {
+                fetchStatus();
+            }
+        }, POLL_INTERVAL_MS);
+    }
+
+    function stopPolling() {
+        if (pollTimer) {
+            window.clearInterval(pollTimer);
+            pollTimer = null;
+        }
+    }
 
     function connectStream() {
         if (!window.EventSource) {
-            window.setInterval(fetchStatus, POLL_INTERVAL_MS);
+            startPolling();
             return;
         }
         if (eventSource) {
@@ -704,6 +747,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 window.clearTimeout(retryTimer);
                 retryTimer = null;
             }
+            stopPolling();
         };
         eventSource.addEventListener('refresh', () => {
             fetchStatus();
@@ -713,6 +757,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 eventSource.close();
                 eventSource = null;
             }
+            startPolling();
             if (!retryTimer) {
                 retryTimer = window.setTimeout(() => {
                     retryTimer = null;
@@ -724,6 +769,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     fetchStatus().finally(() => {
         connectStream();
+        startPolling();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+            startPolling();
+            return;
+        }
+        fetchStatus();
+        connectStream();
+    });
+
+    window.addEventListener('beforeunload', () => {
+        cancelOngoingRequest();
+        if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+        }
+        stopPolling();
+        if (retryTimer) {
+            window.clearTimeout(retryTimer);
+            retryTimer = null;
+        }
     });
 });
 </script>
