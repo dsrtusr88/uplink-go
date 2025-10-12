@@ -179,18 +179,24 @@ document.addEventListener('DOMContentLoaded', () => {
     let effectivePerPage = perPage;
     let perPageParamName = params.has('pageSize') ? 'pageSize' : 'per_page';
 
-    const statusURL = new URL('/api/movies/status', window.location.origin);
-    statusURL.searchParams.set('page', currentPage.toString());
-    statusURL.searchParams.set(perPageParamName, perPage.toString());
-
     let currentSort = (params.get('sort') || tableCard.dataset.activeSort || 'status').toLowerCase();
     if (!['title', 'year', 'status'].includes(currentSort)) {
         currentSort = 'status';
     }
-    statusURL.searchParams.set('sort', currentSort);
     let activeFilter = params.get('status') || tableCard.dataset.statusFilter || '';
-    if (activeFilter) {
-        statusURL.searchParams.set('status', activeFilter);
+
+    function buildStatusURL() {
+        const url = new URL('/api/movies/status', window.location.origin);
+        url.searchParams.set('page', currentPage.toString());
+        const paramName = perPageParamName || 'per_page';
+        if (paramName) {
+            url.searchParams.set(paramName, effectivePerPage.toString());
+        }
+        url.searchParams.set('sort', currentSort);
+        if (activeFilter) {
+            url.searchParams.set('status', activeFilter);
+        }
+        return url;
     }
 
     let syncPaused = overviewCard.dataset.syncPaused === 'true';
@@ -494,7 +500,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 currentSort = normalizedSort;
             }
         }
-        statusURL.searchParams.set('sort', currentSort);
         tableCard.dataset.activeSort = currentSort;
 
         if (typeof data.statusFilter === 'string') {
@@ -502,11 +507,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (filterSelect) {
             filterSelect.value = activeFilter || '';
-        }
-        if (activeFilter) {
-            statusURL.searchParams.set('status', activeFilter);
-        } else {
-            statusURL.searchParams.delete('status');
         }
         tableCard.dataset.statusFilter = activeFilter || '';
 
@@ -525,15 +525,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (nextPage !== currentPage) {
             currentPage = nextPage;
         }
-        statusURL.searchParams.set('page', currentPage.toString());
 
         if (nextPerPage !== effectivePerPage) {
             effectivePerPage = nextPerPage;
-        }
-        statusURL.searchParams.delete('per_page');
-        statusURL.searchParams.delete('pageSize');
-        if (perPageParamName) {
-            statusURL.searchParams.set(perPageParamName, effectivePerPage.toString());
         }
     }
 
@@ -549,7 +543,8 @@ document.addEventListener('DOMContentLoaded', () => {
     async function fetchStatus() {
         const requestToken = ++latestStatusRequest;
         try {
-            const response = await fetch(statusURL.toString(), { headers: { 'Accept': 'application/json' } });
+            const requestURL = buildStatusURL();
+            const response = await fetch(requestURL.toString(), { headers: { 'Accept': 'application/json' } });
             let payload = {};
             try {
                 payload = await response.json();
@@ -638,14 +633,12 @@ document.addEventListener('DOMContentLoaded', () => {
             const newParams = new URLSearchParams(window.location.search);
             if (activeFilter) {
                 newParams.set('status', activeFilter);
-                statusURL.searchParams.set('status', activeFilter);
             } else {
                 newParams.delete('status');
-                statusURL.searchParams.delete('status');
             }
             currentPage = 1;
             newParams.set('page', '1');
-            statusURL.searchParams.set('page', '1');
+            tableCard.dataset.currentPage = '1';
             tableCard.dataset.statusFilter = activeFilter;
             const newQuery = newParams.toString();
             const nextURL = `${window.location.pathname}${newQuery ? `?${newQuery}` : ''}`;
