@@ -1,0 +1,234 @@
+package httpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	defaultMoviesPerPage = 50
+	maxMoviesPerPage     = 200
+)
+
+var errRadarrUnavailable = errors.New("radarr unavailable")
+
+type movieRow struct {
+	Title      string   `json:"title"`
+	Year       int      `json:"year"`
+	TmdbID     int      `json:"tmdbId"`
+	ImdbID     string   `json:"imdbId"`
+	Genres     []string `json:"genres"`
+	HasFile    bool     `json:"hasFile"`
+	Adult      bool     `json:"adult"`
+	Source     string   `json:"source"`
+	Reason     string   `json:"reason"`
+	Warnings   []string `json:"warnings"`
+	Pending    bool     `json:"pending"`
+	Scheduled  bool     `json:"scheduled"`
+	Attempts   int      `json:"attempts"`
+	RetryETA   string   `json:"retryEta"`
+	LastCheck  string   `json:"lastCheck"`
+	RadarrLink string   `json:"radarrLink"`
+}
+
+type moviesCollection struct {
+	Rows               []movieRow
+	Message            string
+	AdultCount         int
+	MetadataConfigured bool
+	Progress           progressState
+	QueueDepth         int
+	RadarrBaseURL      string
+	RadarrAvailable    bool
+}
+
+func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
+	collection := moviesCollection{}
+
+	cfg := s.configCopy()
+	collection.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
+	analyzer := s.analyzer()
+	collection.MetadataConfigured = analyzer != nil
+
+	client := s.radarrClient()
+	if client == nil {
+		collection.Message = "Radarr is not configured yet. Update settings to connect."
+		return collection, errRadarrUnavailable
+	}
+
+	movies, err := client.Movies(ctx)
+	if err != nil {
+		collection.Message = "Failed to load movies from Radarr: " + err.Error()
+		return collection, fmt.Errorf("radarr movies: %w", err)
+	}
+	collection.RadarrAvailable = true
+
+	ids := make([]int, 0, len(movies))
+	for _, m := range movies {
+		ids = append(ids, m.ID)
+	}
+
+	entryMap, _ := s.analysis.Snapshot(ids)
+
+	completeCount := 0
+	pendingCount := 0
+	scheduledCount := 0
+	queuedThisRequest := 0
+	const maxImmediateQueue = 8
+
+	var nextRetry time.Time
+	now := time.Now()
+
+	for _, m := range movies {
+		row := movieRow{
+			Title:   m.Title,
+			Year:    m.Year,
+			TmdbID:  m.TmdbID,
+			ImdbID:  m.ImdbID,
+			Genres:  append([]string(nil), m.Genres...),
+			HasFile: m.HasFile,
+		}
+		if collection.RadarrBaseURL != "" {
+			row.RadarrLink = fmt.Sprintf("%s/movie/%d", collection.RadarrBaseURL, m.ID)
+		}
+
+		if analyzer != nil {
+			entry, ok := entryMap[m.ID]
+			if !ok {
+				entry = s.analysis.EnsureEntry(m.ID)
+				entryMap[m.ID] = entry
+			}
+
+			if !entry.Pending && !entry.Complete && queuedThisRequest < maxImmediateQueue {
+				queued := s.analysis.Enqueue(m.ID, toAnalyzeMovie(m))
+				if queued.Pending {
+					entry = queued
+					entryMap[m.ID] = entry
+					queuedThisRequest++
+				}
+			}
+
+			if entry.Pending && !entry.Complete {
+				row.Pending = true
+				pendingCount++
+				row.Warnings = append(row.Warnings, "Metadata analysis queued…")
+			} else if entry.Complete {
+				completeCount++
+				row.Adult = entry.Result.Adult
+				row.Source = entry.Result.Source
+				row.Reason = entry.Result.Reason
+				row.Warnings = append(row.Warnings, entry.Result.Warnings...)
+				if row.Adult {
+					collection.AdultCount++
+				}
+				if !entry.Updated.IsZero() {
+					row.LastCheck = entry.Updated.Local().Format("Jan 2 15:04")
+				}
+				if entry.Attempts > 0 {
+					row.Attempts = entry.Attempts
+				}
+			} else {
+				row.Scheduled = true
+				scheduledCount++
+				if !entry.RetryAt.IsZero() && entry.RetryAt.After(now) {
+					row.RetryETA = entry.RetryAt.Local().Format("15:04")
+					if nextRetry.IsZero() || entry.RetryAt.Before(nextRetry) {
+						nextRetry = entry.RetryAt
+					}
+				}
+				row.Warnings = append(row.Warnings, "Awaiting background analysis…")
+				if entry.Attempts > 0 {
+					row.Attempts = entry.Attempts
+				}
+			}
+		} else {
+			row.Warnings = append(row.Warnings, "Metadata lookups are disabled. Provide TMDB and/or OMDb API keys in Settings.")
+		}
+
+		collection.Rows = append(collection.Rows, row)
+	}
+
+	collection.Progress = progressState{
+		Total:     len(movies),
+		Complete:  completeCount,
+		Pending:   pendingCount,
+		Scheduled: scheduledCount,
+	}
+	if collection.Progress.Total > 0 {
+		collection.Progress.Percent = (float64(collection.Progress.Complete) / float64(collection.Progress.Total)) * 100
+	}
+	if !nextRetry.IsZero() {
+		collection.Progress.NextRetry = nextRetry.Local().Format("15:04")
+	}
+	collection.QueueDepth = s.analysis.QueueDepth()
+
+	sort.Slice(collection.Rows, func(i, j int) bool {
+		if collection.Rows[i].Adult != collection.Rows[j].Adult {
+			return collection.Rows[i].Adult
+		}
+		if collection.Rows[i].Pending != collection.Rows[j].Pending {
+			return collection.Rows[i].Pending
+		}
+		return collection.Rows[i].Title < collection.Rows[j].Title
+	})
+
+	if len(collection.Rows) == 0 {
+		collection.Message = "Radarr returned an empty library."
+	} else if collection.AdultCount == 0 && analyzer != nil && completeCount == len(collection.Rows) {
+		collection.Message = "No adult content detected in your library."
+	}
+
+	return collection, nil
+}
+
+func paginateMovies(rows []movieRow, page, perPage int) ([]movieRow, int, int) {
+	if perPage <= 0 {
+		perPage = defaultMoviesPerPage
+	}
+	total := len(rows)
+	if total == 0 {
+		return nil, 1, 0
+	}
+
+	totalPages := (total + perPage - 1) / perPage
+	if page < 1 {
+		page = 1
+	}
+	if page > totalPages {
+		page = totalPages
+	}
+
+	start := (page - 1) * perPage
+	end := start + perPage
+	if end > total {
+		end = total
+	}
+
+	return rows[start:end], page, totalPages
+}
+
+func parsePositiveInt(raw string, fallback int) int {
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func clampPerPage(perPage int) int {
+	if perPage <= 0 {
+		return defaultMoviesPerPage
+	}
+	if perPage > maxMoviesPerPage {
+		return maxMoviesPerPage
+	}
+	return perPage
+}
