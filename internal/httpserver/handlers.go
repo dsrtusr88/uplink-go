@@ -168,7 +168,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 	perPage := clampPerPage(parsePositiveInt(perPageRaw, defaultMoviesPerPage))
 
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), radarrMoviesRequestTimeout)
 	defer cancel()
 
 	collection, err := s.collectMovies(ctx)
@@ -241,7 +241,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleWorkStatus(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), radarrMoviesRequestTimeout)
 	defer cancel()
 
 	collection, err := s.collectMovies(ctx)
@@ -294,7 +294,7 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	perPage := clampPerPage(parsePositiveInt(perPageRaw, defaultMoviesPerPage))
 
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), radarrMoviesRequestTimeout)
 	defer cancel()
 
 	collection, err := s.collectMovies(ctx)
