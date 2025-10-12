@@ -30,8 +30,9 @@ FROM gcr.io/distroless/static:nonroot
 # Writable dir for app state/config (e.g., /data/config.yaml)
 WORKDIR /data
 
-# Copy binary
+# Copy binary and templates
 COPY --from=build /bin/uplink /bin/uplink
+COPY --from=build /app/web/templates /bin/web/templates
 
 # HTTP port
 EXPOSE 8055
