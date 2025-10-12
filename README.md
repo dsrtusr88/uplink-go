@@ -74,6 +74,11 @@ assets.
   throttled background queue that powers the UI verdicts.
 * `internal/httpserver` hosts the UI, template rendering, and configuration
   lifecycle.
+* `third_party/upload-assistant` vendors the upstream Upload Assistant Python
+  project so the Go server can eventually invoke its CLI directly without a
+  separate checkout. The helper binaries that upstream ships are restored with
+  `python3 third_party/upload-assistant/tools/fetch_support_binaries.py` because
+  this repository avoids committing binary blobs.
 
 ## Development
 
