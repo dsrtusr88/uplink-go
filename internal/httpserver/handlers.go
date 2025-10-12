@@ -2,15 +2,12 @@ package httpserver
 
 import (
 	"context"
-	"fmt"
+	"encoding/json"
+	"errors"
 	"net/http"
-	"sort"
-	"strings"
 	"time"
 
-	"github.com/dsrtusr88/uplink-go/internal/analyze"
 	"github.com/dsrtusr88/uplink-go/internal/config"
-	"github.com/dsrtusr88/uplink-go/internal/radarr"
 )
 
 type flash struct {
@@ -26,12 +23,12 @@ type page struct {
 }
 
 type progressState struct {
-	Total     int
-	Complete  int
-	Pending   int
-	Scheduled int
-	Percent   float64
-	NextRetry string
+	Total     int     `json:"total"`
+	Complete  int     `json:"complete"`
+	Pending   int     `json:"pending"`
+	Scheduled int     `json:"scheduled"`
+	Percent   float64 `json:"percent"`
+	NextRetry string  `json:"nextRetry,omitempty"`
 }
 
 func (s *Server) render(w http.ResponseWriter, p page) error {
@@ -65,24 +62,6 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 // -- Movies --
 
 func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
-	type movieRow struct {
-		Title      string
-		Year       int
-		TmdbID     int
-		ImdbID     string
-		Genres     []string
-		HasFile    bool
-		Adult      bool
-		Source     string
-		Reason     string
-		Warnings   []string
-		Pending    bool
-		Scheduled  bool
-		Attempts   int
-		RetryETA   string
-		LastCheck  string
-		RadarrLink string
-	}
 	type data struct {
 		Title              string
 		Movies             []movieRow
@@ -93,150 +72,35 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		Progress           progressState
 		QueueDepth         int
 		RadarrBaseURL      string
+		Page               int
+		PerPage            int
+		TotalPages         int
+		Total              int
 	}
 
-	d := data{Title: "Library"}
-
-	client := s.radarrClient()
-	if client == nil {
-		d.Message = "Radarr is not configured yet. Update settings to connect."
-		if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
-		return
-	}
+	q := r.URL.Query()
+	pageNum := parsePositiveInt(q.Get("page"), 1)
+	perPage := clampPerPage(parsePositiveInt(q.Get("per_page"), defaultMoviesPerPage))
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 
-	movies, err := client.Movies(ctx)
-	if err != nil {
-		d.Message = "Failed to load movies from Radarr: " + err.Error()
-		if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-		}
-		return
-	}
+	collection, err := s.collectMovies(ctx)
+	rows, currentPage, totalPages := paginateMovies(collection.Rows, pageNum, perPage)
 
-	analyzer := s.analyzer()
-	d.MetadataConfigured = analyzer != nil
-	cfg := s.configCopy()
-	d.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
-
-	ids := make([]int, 0, len(movies))
-	for _, m := range movies {
-		ids = append(ids, m.ID)
-	}
-
-	entryMap, _ := s.analysis.Snapshot(ids)
-
-	completeCount := 0
-	pendingCount := 0
-	scheduledCount := 0
-	var nextRetry time.Time
-	now := time.Now()
-	queuedThisRequest := 0
-	const maxImmediateQueue = 8
-
-	for _, m := range movies {
-		row := movieRow{
-			Title:   m.Title,
-			Year:    m.Year,
-			TmdbID:  m.TmdbID,
-			ImdbID:  m.ImdbID,
-			Genres:  append([]string(nil), m.Genres...),
-			HasFile: m.HasFile,
-		}
-		if d.RadarrBaseURL != "" {
-			row.RadarrLink = fmt.Sprintf("%s/movie/%d", d.RadarrBaseURL, m.ID)
-		}
-
-		if analyzer != nil {
-			entry, ok := entryMap[m.ID]
-			if !ok {
-				entry = s.analysis.EnsureEntry(m.ID)
-				entryMap[m.ID] = entry
-			}
-
-			if !entry.Pending && !entry.Complete && queuedThisRequest < maxImmediateQueue {
-				queued := s.analysis.Enqueue(m.ID, toAnalyzeMovie(m))
-				if queued.Pending {
-					entry = queued
-					entryMap[m.ID] = entry
-					queuedThisRequest++
-				}
-			}
-
-			if entry.Pending && !entry.Complete {
-				row.Pending = true
-				pendingCount++
-				row.Warnings = append(row.Warnings, "Metadata analysis queued…")
-			} else if entry.Complete {
-				completeCount++
-				row.Adult = entry.Result.Adult
-				row.Source = entry.Result.Source
-				row.Reason = entry.Result.Reason
-				row.Warnings = append(row.Warnings, entry.Result.Warnings...)
-				if row.Adult {
-					d.AdultCount++
-				}
-				if !entry.Updated.IsZero() {
-					row.LastCheck = entry.Updated.Local().Format("Jan 2 15:04")
-				}
-				if entry.Attempts > 0 {
-					row.Attempts = entry.Attempts
-				}
-			} else {
-				row.Scheduled = true
-				scheduledCount++
-				if !entry.RetryAt.IsZero() {
-					if entry.RetryAt.After(now) {
-						row.RetryETA = entry.RetryAt.Local().Format("15:04")
-						if nextRetry.IsZero() || entry.RetryAt.Before(nextRetry) {
-							nextRetry = entry.RetryAt
-						}
-					}
-				}
-				row.Warnings = append(row.Warnings, "Awaiting background analysis…")
-				if entry.Attempts > 0 {
-					row.Attempts = entry.Attempts
-				}
-			}
-		} else {
-			row.Warnings = append(row.Warnings, "Metadata lookups are disabled. Provide TMDB and/or OMDb API keys in Settings.")
-		}
-
-		d.Movies = append(d.Movies, row)
-	}
-
-	d.Progress = progressState{
-		Total:     len(movies),
-		Complete:  completeCount,
-		Pending:   pendingCount,
-		Scheduled: scheduledCount,
-	}
-	if d.Progress.Total > 0 {
-		d.Progress.Percent = (float64(d.Progress.Complete) / float64(d.Progress.Total)) * 100
-	}
-	if !nextRetry.IsZero() {
-		d.Progress.NextRetry = nextRetry.Local().Format("15:04")
-	}
-	d.QueueDepth = s.analysis.QueueDepth()
-
-	sort.Slice(d.Movies, func(i, j int) bool {
-		if d.Movies[i].Adult != d.Movies[j].Adult {
-			return d.Movies[i].Adult
-		}
-		if d.Movies[i].Pending != d.Movies[j].Pending {
-			return d.Movies[i].Pending
-		}
-		return d.Movies[i].Title < d.Movies[j].Title
-	})
-
-	if len(d.Movies) == 0 {
-		d.Message = "Radarr returned an empty library."
-	} else if d.AdultCount == 0 && analyzer != nil && completeCount == len(d.Movies) {
-		d.Message = "No adult content detected in your library."
+	d := data{
+		Title:              "Library",
+		Movies:             rows,
+		Message:            collection.Message,
+		AdultCount:         collection.AdultCount,
+		MetadataConfigured: collection.MetadataConfigured,
+		Progress:           collection.Progress,
+		QueueDepth:         collection.QueueDepth,
+		RadarrBaseURL:      collection.RadarrBaseURL,
+		Page:               currentPage,
+		PerPage:            perPage,
+		TotalPages:         totalPages,
+		Total:              len(collection.Rows),
 	}
 
 	if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
@@ -245,12 +109,63 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func buildAnalyzeMovie(m radarr.Movie) analyze.Movie {
-	return analyze.Movie{
-		Title:  strings.TrimSpace(m.Title),
-		Year:   m.Year,
-		TmdbID: m.TmdbID,
-		ImdbID: strings.TrimSpace(m.ImdbID),
+func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	pageNum := parsePositiveInt(q.Get("page"), 1)
+	perPage := clampPerPage(parsePositiveInt(q.Get("per_page"), defaultMoviesPerPage))
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	collection, err := s.collectMovies(ctx)
+	rows, currentPage, totalPages := paginateMovies(collection.Rows, pageNum, perPage)
+
+	statusCode := http.StatusOK
+	apiErr := ""
+	if err != nil {
+		if errors.Is(err, errRadarrUnavailable) {
+			statusCode = http.StatusServiceUnavailable
+		} else {
+			statusCode = http.StatusBadGateway
+		}
+		apiErr = collection.Message
+		if apiErr == "" {
+			apiErr = "Failed to load movie status"
+		}
+	}
+
+	resp := struct {
+		Progress           progressState `json:"progress"`
+		QueueDepth         int           `json:"queueDepth"`
+		AdultCount         int           `json:"adultCount"`
+		MetadataConfigured bool          `json:"metadataConfigured"`
+		Message            string        `json:"message,omitempty"`
+		Error              string        `json:"error,omitempty"`
+		Movies             []movieRow    `json:"movies"`
+		Page               int           `json:"page"`
+		PerPage            int           `json:"perPage"`
+		TotalPages         int           `json:"totalPages"`
+		Total              int           `json:"total"`
+		RadarrAvailable    bool          `json:"radarrAvailable"`
+	}{
+		Progress:           collection.Progress,
+		QueueDepth:         collection.QueueDepth,
+		AdultCount:         collection.AdultCount,
+		MetadataConfigured: collection.MetadataConfigured,
+		Message:            collection.Message,
+		Movies:             rows,
+		Page:               currentPage,
+		PerPage:            perPage,
+		TotalPages:         totalPages,
+		Total:              len(collection.Rows),
+		RadarrAvailable:    collection.RadarrAvailable,
+		Error:              apiErr,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(statusCode)
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
 	}
 }
 
