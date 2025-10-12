@@ -88,12 +88,32 @@
             </tbody>
         </table>
     </div>
-    {{else}}
-    {{if .Message}}
-    <p class="muted">{{.Message}}</p>
-    {{else}}
-    <p class="muted">No movies match the current filters.</p>
-    {{end}}
+    {{if gt .Total 0}}
+    <div class="pagination-controls">
+        <div class="muted">Showing {{.RangeStart}}–{{.RangeEnd}} of {{.Total}}</div>
+        <div class="pager-buttons">
+            {{if .HasPrev}}
+            <form method="get" class="pager-form">
+                {{range .PreservedParams}}
+                <input type="hidden" name="{{.Key}}" value="{{.Value}}">
+                {{end}}
+                <input type="hidden" name="page" value="{{.PrevPage}}">
+                <input type="hidden" name="{{.PerPageParam}}" value="{{.PerPage}}">
+                <button type="submit">Previous</button>
+            </form>
+            {{end}}
+            {{if .HasNext}}
+            <form method="get" class="pager-form">
+                {{range .PreservedParams}}
+                <input type="hidden" name="{{.Key}}" value="{{.Value}}">
+                {{end}}
+                <input type="hidden" name="page" value="{{.NextPage}}">
+                <input type="hidden" name="{{.PerPageParam}}" value="{{.PerPage}}">
+                <button type="submit">Next</button>
+            </form>
+            {{end}}
+        </div>
+    </div>
     {{end}}
 </div>
 
@@ -130,8 +150,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!Number.isFinite(currentPage) || currentPage <= 0) {
         currentPage = 1;
     }
-    const perPageRaw = parseInt(params.get('per_page') || tableCard.dataset.perPage || '50', 10);
-    const perPage = Number.isFinite(perPageRaw) && perPageRaw > 0 ? perPageRaw : 50;
+    const perPageRaw = parseInt(params.get('per_page') || params.get('pageSize') || tableCard.dataset.perPage || '10', 10);
+    const perPage = Number.isFinite(perPageRaw) && perPageRaw > 0 ? perPageRaw : 10;
     let effectivePerPage = perPage;
 
     const statusURL = new URL('/api/movies/status', window.location.origin);
