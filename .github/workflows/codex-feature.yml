@@ -10,9 +10,12 @@ permissions:
 
 jobs:
   propose:
-    # Guard: require maintainer association plus an explicit slash command so accidental mentions stay ignored.
+    # Guard: only allow trusted maintainers to trigger codex automation via explicit commands.
     if: >
-      contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      (
+        contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+        || contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.actor)
+      )
       && (
         contains(github.event.comment.body, '/codex')
         || contains(github.event.comment.body, '/codex-run')
