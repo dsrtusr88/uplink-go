@@ -55,7 +55,15 @@ func (s *analysisStore) Load() (*persistedAnalysis, error) {
 
 	var persisted persistedAnalysis
 	if err := json.Unmarshal(b, &persisted); err != nil {
-		return nil, fmt.Errorf("decode cache: %w", err)
+		if !s.shouldQuarantine(err) {
+			return nil, fmt.Errorf("decode cache: %w", err)
+		}
+		moved, moveErr := s.quarantineCorrupt(err)
+		if moveErr != nil {
+			return nil, fmt.Errorf("decode cache: %w", err)
+		}
+		log.Printf("httpserver: analysis cache %q is corrupt (moved to %q): %v", s.path, moved, err)
+		return nil, nil
 	}
 	return &persisted, nil
 }
@@ -74,8 +82,8 @@ func (s *analysisStore) Save(p *persistedAnalysis) error {
 	if err != nil {
 		return fmt.Errorf("encode cache: %w", err)
 	}
-	if err := os.WriteFile(s.path, data, 0o644); err != nil {
-		return fmt.Errorf("write cache: %w", err)
+	if err := s.atomicWrite(data); err != nil {
+		return err
 	}
 	return nil
 }
@@ -112,4 +120,90 @@ func configDir() string {
 		}
 	}
 	return filepath.Join(string(os.PathSeparator), "config")
+}
+
+func (s *analysisStore) atomicWrite(data []byte) error {
+	dir := filepath.Dir(s.path)
+	tmp, err := os.CreateTemp(dir, filepath.Base(s.path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp cache file: %w", err)
+	}
+
+	cleanup := func() {
+		_ = os.Remove(tmp.Name())
+	}
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		cleanup()
+		return fmt.Errorf("write temp cache: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		cleanup()
+		return fmt.Errorf("sync temp cache: %w", err)
+	}
+	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
+		tmp.Close()
+		cleanup()
+		return fmt.Errorf("chmod temp cache: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanup()
+		return fmt.Errorf("close temp cache: %w", err)
+	}
+
+	if err := os.Rename(tmp.Name(), s.path); err != nil {
+		if removeErr := os.Remove(s.path); removeErr == nil || errors.Is(removeErr, os.ErrNotExist) {
+			if renameErr := os.Rename(tmp.Name(), s.path); renameErr != nil {
+				cleanup()
+				return fmt.Errorf("replace cache: %w", renameErr)
+			}
+			return nil
+		}
+		cleanup()
+		return fmt.Errorf("replace cache: %w", err)
+	}
+	return nil
+}
+
+func (s *analysisStore) quarantineCorrupt(unmarshalErr error) (string, error) {
+	if s == nil || s.path == "" {
+		return "", unmarshalErr
+	}
+	dir := filepath.Dir(s.path)
+	pattern := filepath.Base(s.path) + ".corrupt-*"
+	temp, err := os.CreateTemp(dir, pattern)
+	if err != nil {
+		return "", err
+	}
+	name := temp.Name()
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	if err := os.Remove(name); err != nil {
+		return "", err
+	}
+	if err := os.Rename(s.path, name); err != nil {
+		_ = os.Remove(name)
+		return "", err
+	}
+	return name, nil
+}
+
+func (s *analysisStore) shouldQuarantine(err error) bool {
+	if err == nil {
+		return false
+	}
+	var syntaxErr *json.SyntaxError
+	if errors.As(err, &syntaxErr) {
+		return true
+	}
+	var typeErr *json.UnmarshalTypeError
+	if errors.As(err, &typeErr) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "unexpected EOF") || strings.Contains(msg, "invalid character")
 }
