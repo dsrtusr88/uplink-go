@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -14,6 +15,11 @@ import (
 )
 
 const defaultHTTPTimeout = 60 * time.Second
+const (
+	dialTimeout           = 5 * time.Second
+	tlsHandshakeTimeout   = 5 * time.Second
+	responseHeaderTimeout = 10 * time.Second
+)
 
 // Client is a tiny Radarr API client.
 type Client struct {
@@ -43,10 +49,25 @@ func NewClient(rawBaseURL, apiKey string) (*Client, error) {
 	return &Client{
 		BaseURL: u.String(),
 		APIKey:  apiKey,
-		HTTP: &http.Client{
-			Timeout: defaultHTTPTimeout,
-		},
+		HTTP:    newHTTPClient(),
 	}, nil
+}
+
+func newHTTPClient() *http.Client {
+	transport := &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: (&net.Dialer{
+			Timeout:   dialTimeout,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		TLSHandshakeTimeout:   tlsHandshakeTimeout,
+		ResponseHeaderTimeout: responseHeaderTimeout,
+	}
+
+	return &http.Client{
+		Timeout:   defaultHTTPTimeout,
+		Transport: transport,
+	}
 }
 
 // SystemStatus represents Radarr's /system/status payload subset.
@@ -91,7 +112,7 @@ func (c *Client) do(ctx context.Context, method, resource string, query map[stri
 		return errors.New("radarr client is nil")
 	}
 	if c.HTTP == nil {
-		c.HTTP = &http.Client{Timeout: defaultHTTPTimeout}
+		c.HTTP = newHTTPClient()
 	}
 
 	url, err := c.buildURL(resource, query)
