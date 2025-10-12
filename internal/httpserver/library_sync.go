@@ -54,7 +54,7 @@ func (s *Server) queueLibraryWork(ctx context.Context, force bool) {
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	movies, stale, err := s.getRadarrMovies(reqCtx, true)
+	movies, stale, err := s.getRadarrMovies(reqCtx, force)
 	cancel()
 	if err != nil {
 		if !stale {

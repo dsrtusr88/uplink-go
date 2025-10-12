@@ -85,12 +85,33 @@ func cloneRadarrMovies(in []radarr.Movie) []radarr.Movie {
 	}
 	out := make([]radarr.Movie, len(in))
 	for i, movie := range in {
-		if len(movie.Genres) > 0 {
-			genres := make([]string, len(movie.Genres))
-			copy(genres, movie.Genres)
-			movie.Genres = genres
-		}
-		out[i] = movie
+		out[i] = cloneRadarrMovie(movie)
 	}
 	return out
+}
+
+func cloneRadarrMovie(movie radarr.Movie) radarr.Movie {
+	if len(movie.Genres) > 0 {
+		genres := make([]string, len(movie.Genres))
+		copy(genres, movie.Genres)
+		movie.Genres = genres
+	}
+	return movie
+}
+
+func (s *Server) cachedRadarrMovie(id int) (radarr.Movie, bool) {
+	if s == nil || id <= 0 {
+		return radarr.Movie{}, false
+	}
+
+	s.moviesMu.Lock()
+	defer s.moviesMu.Unlock()
+
+	for _, movie := range s.moviesCache {
+		if movie.ID == id {
+			return cloneRadarrMovie(movie), true
+		}
+	}
+
+	return radarr.Movie{}, false
 }

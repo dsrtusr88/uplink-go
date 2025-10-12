@@ -24,6 +24,8 @@ const (
 
 	templateDirEnv  = "TEMPLATE_DIR"
 	templatePattern = "*.tmpl"
+
+	radarrStatusCacheTTL = 30 * time.Second
 )
 
 // Server orchestrates routing, templates, configuration and downstream clients.
@@ -49,6 +51,11 @@ type Server struct {
 	moviesCacheFetched time.Time
 	moviesLastAttempt  time.Time
 	moviesCacheErr     error
+
+	radarrStatusMu     sync.Mutex
+	radarrStatusCached time.Time
+	radarrStatusOK     bool
+	radarrStatusMsg    string
 }
 
 // New constructs the HTTP server, loading configuration, templates, and routes.
@@ -230,6 +237,12 @@ func (s *Server) rebuildIntegrationsLocked() {
 	s.rad = nil
 	s.meta = nil
 
+	s.radarrStatusMu.Lock()
+	s.radarrStatusCached = time.Time{}
+	s.radarrStatusOK = false
+	s.radarrStatusMsg = ""
+	s.radarrStatusMu.Unlock()
+
 	if s.cfg == nil {
 		return
 	}
@@ -264,20 +277,50 @@ func (s *Server) rebuildIntegrationsLocked() {
 	}
 }
 
-func (s *Server) testRadarr(ctx context.Context) (bool, string) {
+func (s *Server) testRadarr(ctx context.Context, force bool) (bool, string) {
 	client := s.radarrClient()
 	if client == nil {
 		return false, "Radarr is not configured."
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	if !force {
+		s.radarrStatusMu.Lock()
+		cached := !s.radarrStatusCached.IsZero() && time.Since(s.radarrStatusCached) < radarrStatusCacheTTL
+		if cached {
+			ok := s.radarrStatusOK
+			msg := s.radarrStatusMsg
+			s.radarrStatusMu.Unlock()
+			return ok, msg
+		}
+		s.radarrStatusMu.Unlock()
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
-	status, err := client.SystemStatus(ctx)
-	if err != nil {
-		return false, err.Error()
+	status, err := client.SystemStatus(reqCtx)
+	ok := err == nil
+	msg := ""
+	if ok {
+		msg = "Connected to Radarr " + status.Version
+	} else if err != nil {
+		msg = err.Error()
 	}
-	return true, "Connected to Radarr " + status.Version
+
+	s.radarrStatusMu.Lock()
+	s.radarrStatusCached = time.Now()
+	s.radarrStatusOK = ok
+	s.radarrStatusMsg = msg
+	s.radarrStatusMu.Unlock()
+
+	if ok {
+		return true, msg
+	}
+	return false, msg
 }
 
 // mwNoCache disables client-side caching so UI updates are immediately visible.
