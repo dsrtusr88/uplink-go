@@ -88,19 +88,10 @@ func candidateTemplateDirs() []string {
 	if envDir := strings.TrimSpace(os.Getenv(templateDirEnv)); envDir != "" {
 		dirs = append(dirs, splitCandidateEnv(envDir)...)
 	}
-
-	// Common container mount locations. Support both direct template mounts
-	// (/data/web) and the nested templates directory used by the published
-	// image (/data/web/templates).
-	dirs = append(dirs,
-		filepath.Join("/data", "web"),
-		filepath.Join("/data", "web", "templates"),
-	)
-
+	dirs = append(dirs, "/data/web/templates")
 	if exe, err := os.Executable(); err == nil {
 		dirs = append(dirs, filepath.Join(filepath.Dir(exe), "web", "templates"))
 	}
-
 	dirs = append(dirs, filepath.Join("web", "templates"))
 	return dedupeStrings(dirs)
 }
