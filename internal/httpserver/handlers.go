@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,31 +49,59 @@ type moviesPageData struct {
 	PerPage            int
 	TotalPages         int
 	Total              int
+	RangeStart         int
+	RangeEnd           int
+	HasNext            bool
+	HasPrev            bool
+	NextPage           int
+	PrevPage           int
+	PreservedParams    []queryParam
+	PerPageParam       string
+	ActiveSort         string
+	SortLinks          map[string]string
 }
 
 type moviesStatusResponse struct {
-	Progress           progressState `json:"progress"`
-	QueueDepth         int           `json:"queueDepth"`
-	AdultCount         int           `json:"adultCount"`
-	MetadataConfigured bool          `json:"metadataConfigured"`
-	Message            string        `json:"message,omitempty"`
-	Error              string        `json:"error,omitempty"`
-	Movies             []movieRow    `json:"movies"`
-	Page               int           `json:"page"`
-	PerPage            int           `json:"perPage"`
-	TotalPages         int           `json:"totalPages"`
-	Total              int           `json:"total"`
-	RadarrAvailable    bool          `json:"radarrAvailable"`
+	Progress           progressState     `json:"progress"`
+	QueueDepth         int               `json:"queueDepth"`
+	AdultCount         int               `json:"adultCount"`
+	MetadataConfigured bool              `json:"metadataConfigured"`
+	Message            string            `json:"message,omitempty"`
+	Error              string            `json:"error,omitempty"`
+	Movies             []movieRow        `json:"movies"`
+	Page               int               `json:"page"`
+	PerPage            int               `json:"perPage"`
+	TotalPages         int               `json:"totalPages"`
+	Total              int               `json:"total"`
+	RadarrAvailable    bool              `json:"radarrAvailable"`
+	RangeStart         int               `json:"rangeStart"`
+	RangeEnd           int               `json:"rangeEnd"`
+	HasNext            bool              `json:"hasNext"`
+	HasPrev            bool              `json:"hasPrev"`
+	NextPage           int               `json:"nextPage"`
+	PrevPage           int               `json:"prevPage"`
+	PerPageParam       string            `json:"perPageParam"`
+	ActiveSort         string            `json:"activeSort"`
+	SortLinks          map[string]string `json:"sortLinks"`
+}
+
+type queryParam struct {
+	Key   string
+	Value string
 }
 
 type settingsPageData struct {
-	Title     string
-	RadarrURL string
-	RadarrKey string
-	TMDBKey   string
-	OMDBKey   string
-	IMDbKey   string
-	Flash     *flash
+	Title              string
+	RadarrURL          string
+	RadarrKey          string
+	TMDBKey            string
+	OMDBKey            string
+	IMDbKey            string
+	IncludeMonitored   bool
+	IncludeMissing     bool
+	IncludeExisting    bool
+	IncludeUnmonitored bool
+	Flash              *flash
 }
 
 func (s *Server) render(w http.ResponseWriter, p page) error {
@@ -107,13 +138,37 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	pageNum := parsePositiveInt(q.Get("page"), 1)
-	perPage := clampPerPage(parsePositiveInt(q.Get("per_page"), defaultMoviesPerPage))
+	sortKey := normalizeSortKey(q.Get("sort"))
+	perPageParam := "per_page"
+	perPageRaw := q.Get("per_page")
+	if perPageRaw == "" {
+		perPageRaw = q.Get("pageSize")
+		if perPageRaw != "" {
+			perPageParam = "pageSize"
+		}
+	}
+	perPage := clampPerPage(parsePositiveInt(perPageRaw, defaultMoviesPerPage))
 
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 
 	collection, err := s.collectMovies(ctx)
-	rows, currentPage, totalPages := paginateMovies(collection.Rows, pageNum, perPage)
+	sortedRows := sortMovieRows(collection.Rows, sortKey)
+	rows, currentPage, totalPages := paginateMovies(sortedRows, pageNum, perPage)
+	total := len(sortedRows)
+	rangeStart, rangeEnd := paginationRange(currentPage, perPage, len(rows), total)
+	hasPrev := totalPages > 0 && currentPage > 1
+	hasNext := totalPages > 0 && currentPage < totalPages
+	prevPage := currentPage
+	nextPage := currentPage
+	if hasPrev {
+		prevPage = currentPage - 1
+	}
+	if hasNext {
+		nextPage = currentPage + 1
+	}
+	preserved := preservedQueryParams(q)
+	sortLinks := buildSortLinks(q, perPageParam, perPage)
 
 	statusCode := http.StatusOK
 	if err != nil {
@@ -139,13 +194,22 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		Page:               currentPage,
 		PerPage:            perPage,
 		TotalPages:         totalPages,
-		Total:              len(collection.Rows),
+		Total:              total,
+		RangeStart:         rangeStart,
+		RangeEnd:           rangeEnd,
+		HasNext:            hasNext,
+		HasPrev:            hasPrev,
+		NextPage:           nextPage,
+		PrevPage:           prevPage,
+		PreservedParams:    preserved,
+		PerPageParam:       perPageParam,
+		ActiveSort:         sortKey,
+		SortLinks:          sortLinks,
 	}
 
 	if statusCode != http.StatusOK {
 		w.WriteHeader(statusCode)
 	}
-}
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d})
 	if renderErr != nil {
@@ -157,13 +221,35 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	pageNum := parsePositiveInt(q.Get("page"), 1)
-	perPage := clampPerPage(parsePositiveInt(q.Get("per_page"), defaultMoviesPerPage))
+	sortKey := normalizeSortKey(q.Get("sort"))
+	perPageParam := "per_page"
+	perPageRaw := q.Get("per_page")
+	if perPageRaw == "" {
+		perPageRaw = q.Get("pageSize")
+		if perPageRaw != "" {
+			perPageParam = "pageSize"
+		}
+	}
+	perPage := clampPerPage(parsePositiveInt(perPageRaw, defaultMoviesPerPage))
 
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
 	collection, err := s.collectMovies(ctx)
-	rows, currentPage, totalPages := paginateMovies(collection.Rows, pageNum, perPage)
+	sortedRows := sortMovieRows(collection.Rows, sortKey)
+	rows, currentPage, totalPages := paginateMovies(sortedRows, pageNum, perPage)
+	total := len(sortedRows)
+	rangeStart, rangeEnd := paginationRange(currentPage, perPage, len(rows), total)
+	hasPrev := totalPages > 0 && currentPage > 1
+	hasNext := totalPages > 0 && currentPage < totalPages
+	prevPage := currentPage
+	nextPage := currentPage
+	if hasPrev {
+		prevPage = currentPage - 1
+	}
+	if hasNext {
+		nextPage = currentPage + 1
+	}
 
 	statusCode := http.StatusOK
 	apiErr := ""
@@ -189,9 +275,18 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 		Page:               currentPage,
 		PerPage:            perPage,
 		TotalPages:         totalPages,
-		Total:              len(collection.Rows),
+		Total:              total,
 		RadarrAvailable:    collection.RadarrAvailable,
 		Error:              apiErr,
+		RangeStart:         rangeStart,
+		RangeEnd:           rangeEnd,
+		HasNext:            hasNext,
+		HasPrev:            hasPrev,
+		NextPage:           nextPage,
+		PrevPage:           prevPage,
+		PerPageParam:       perPageParam,
+		ActiveSort:         sortKey,
+		SortLinks:          buildSortLinks(q, perPageParam, perPage),
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -202,17 +297,113 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func paginationRange(page, perPage, pageCount, total int) (int, int) {
+	if total == 0 || pageCount == 0 {
+		return 0, 0
+	}
+	if perPage <= 0 {
+		perPage = defaultMoviesPerPage
+	}
+	if page < 1 {
+		page = 1
+	}
+	start := (page-1)*perPage + 1
+	if start > total {
+		start = total
+	}
+	end := start + pageCount - 1
+	if end > total {
+		end = total
+	}
+	return start, end
+}
+
+func normalizeSortKey(raw string) string {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	switch key {
+	case "title", "year", "status":
+		return key
+	default:
+		return "status"
+	}
+}
+
+func buildSortLinks(q url.Values, perPageParam string, perPage int) map[string]string {
+	keys := []string{"title", "year", "status"}
+	links := make(map[string]string, len(keys))
+	for _, key := range keys {
+		params := cloneValues(q)
+		params.Del("page")
+		params.Del("per_page")
+		params.Del("pageSize")
+		params.Set("sort", key)
+		if perPageParam != "" && perPage > 0 {
+			params.Set(perPageParam, strconv.Itoa(perPage))
+		}
+		url := "/movies"
+		if encoded := params.Encode(); encoded != "" {
+			url += "?" + encoded
+		}
+		links[key] = url
+	}
+	return links
+}
+
+func cloneValues(q url.Values) url.Values {
+	cloned := url.Values{}
+	for key, values := range q {
+		for _, value := range values {
+			cloned.Add(key, value)
+		}
+	}
+	return cloned
+}
+
+func preservedQueryParams(q url.Values) []queryParam {
+	if len(q) == 0 {
+		return nil
+	}
+	skip := map[string]struct{}{
+		"page":     {},
+		"per_page": {},
+		"pageSize": {},
+	}
+	keys := make([]string, 0, len(q))
+	for key := range q {
+		if _, omit := skip[key]; omit {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Strings(keys)
+	params := make([]queryParam, 0)
+	for _, key := range keys {
+		values := q[key]
+		for _, value := range values {
+			params = append(params, queryParam{Key: key, Value: value})
+		}
+	}
+	return params
+}
+
 // -- Settings (GET/POST) --
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configCopy()
 	d := settingsPageData{
-		Title:     "Settings",
-		RadarrURL: cfg.RadarrURL,
-		RadarrKey: cfg.RadarrKey,
-		TMDBKey:   cfg.TMDBKey,
-		OMDBKey:   cfg.OMDBKey,
-		IMDbKey:   cfg.IMDbKey,
+		Title:              "Settings",
+		RadarrURL:          cfg.RadarrURL,
+		RadarrKey:          cfg.RadarrKey,
+		TMDBKey:            cfg.TMDBKey,
+		OMDBKey:            cfg.OMDBKey,
+		IMDbKey:            cfg.IMDbKey,
+		IncludeMonitored:   cfg.IncludeMonitored,
+		IncludeUnmonitored: cfg.IncludeUnmonitored,
+		IncludeMissing:     cfg.IncludeMissing,
+		IncludeExisting:    cfg.IncludeExisting,
 	}
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
@@ -245,6 +436,10 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		cfg.TMDBKey = tmdbKey
 		cfg.OMDBKey = omdbKey
 		cfg.IMDbKey = imdbKey
+		cfg.IncludeMonitored = includeMonitored
+		cfg.IncludeUnmonitored = includeUnmonitored
+		cfg.IncludeMissing = includeMissing
+		cfg.IncludeExisting = includeExisting
 	})
 	if saveErr != nil {
 		http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
@@ -262,12 +457,16 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := settingsPageData{
-		Title:     "Settings",
-		RadarrURL: radarrURL,
-		RadarrKey: radarrKey,
-		TMDBKey:   tmdbKey,
-		OMDBKey:   omdbKey,
-		IMDbKey:   imdbKey,
+		Title:              "Settings",
+		RadarrURL:          radarrURL,
+		RadarrKey:          radarrKey,
+		TMDBKey:            tmdbKey,
+		OMDBKey:            omdbKey,
+		IMDbKey:            imdbKey,
+		IncludeMonitored:   includeMonitored,
+		IncludeUnmonitored: includeUnmonitored,
+		IncludeMissing:     includeMissing,
+		IncludeExisting:    includeExisting,
 		Flash: &flash{
 			Kind:    flashType,
 			Message: "Settings saved. " + msg,

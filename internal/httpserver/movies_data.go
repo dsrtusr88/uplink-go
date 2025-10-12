@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	defaultMoviesPerPage = 50
+	defaultMoviesPerPage = 10
 	maxMoviesPerPage     = 200
 )
 
@@ -67,6 +67,19 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 		return collection, fmt.Errorf("radarr movies: %w", err)
 	}
 	collection.RadarrAvailable = true
+	movies, hidden := filterRadarrMovies(movies, cfg)
+	filterMessage := ""
+	if hidden > 0 {
+		filterMessage = fmt.Sprintf("%d title(s) hidden by current filters.", hidden)
+	}
+	if len(movies) == 0 {
+		if hidden > 0 {
+			collection.Message = "No movies match the current filters."
+		} else {
+			collection.Message = "Radarr returned an empty library."
+		}
+		return collection, nil
+	}
 
 	ids := make([]int, 0, len(movies))
 	for _, m := range movies {
@@ -167,20 +180,15 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 	collection.QueueDepth = s.analysis.QueueDepth()
 
-	sort.Slice(collection.Rows, func(i, j int) bool {
-		if collection.Rows[i].Adult != collection.Rows[j].Adult {
-			return collection.Rows[i].Adult
-		}
-		if collection.Rows[i].Pending != collection.Rows[j].Pending {
-			return collection.Rows[i].Pending
-		}
-		return collection.Rows[i].Title < collection.Rows[j].Title
-	})
-
-	if len(collection.Rows) == 0 {
-		collection.Message = "Radarr returned an empty library."
-	} else if collection.AdultCount == 0 && analyzer != nil && completeCount == len(collection.Rows) {
+	if collection.AdultCount == 0 && analyzer != nil && completeCount == len(collection.Rows) {
 		collection.Message = "No adult content detected in your library."
+	}
+	if filterMessage != "" {
+		if collection.Message != "" {
+			collection.Message = collection.Message + " · " + filterMessage
+		} else {
+			collection.Message = filterMessage
+		}
 	}
 
 	return collection, nil
@@ -231,4 +239,54 @@ func clampPerPage(perPage int) int {
 		return maxMoviesPerPage
 	}
 	return perPage
+}
+
+func sortMovieRows(rows []movieRow, sortKey string) []movieRow {
+	if len(rows) == 0 {
+		return nil
+	}
+	sorted := append([]movieRow(nil), rows...)
+	switch sortKey {
+	case "title":
+		sort.SliceStable(sorted, func(i, j int) bool {
+			li := strings.ToLower(sorted[i].Title)
+			lj := strings.ToLower(sorted[j].Title)
+			if li == lj {
+				return sorted[i].Year < sorted[j].Year
+			}
+			return li < lj
+		})
+	case "year":
+		sort.SliceStable(sorted, func(i, j int) bool {
+			if sorted[i].Year == sorted[j].Year {
+				return strings.ToLower(sorted[i].Title) < strings.ToLower(sorted[j].Title)
+			}
+			return sorted[i].Year < sorted[j].Year
+		})
+	case "status":
+		fallthrough
+	default:
+		sort.SliceStable(sorted, func(i, j int) bool {
+			pi := statusPriority(sorted[i])
+			pj := statusPriority(sorted[j])
+			if pi == pj {
+				return strings.ToLower(sorted[i].Title) < strings.ToLower(sorted[j].Title)
+			}
+			return pi < pj
+		})
+	}
+	return sorted
+}
+
+func statusPriority(row movieRow) int {
+	switch {
+	case row.Adult:
+		return 0
+	case row.Pending:
+		return 1
+	case row.Scheduled:
+		return 2
+	default:
+		return 3
+	}
 }

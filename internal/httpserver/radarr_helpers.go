@@ -25,6 +25,14 @@ func filterRadarrMovies(movies []radarr.Movie, cfg config.Config) ([]radarr.Movi
 	includeUnmonitored := cfg.IncludeUnmonitored
 	includeMissing := cfg.IncludeMissing
 	includeExisting := cfg.IncludeExisting
+	if !includeMonitored && !includeUnmonitored {
+		includeMonitored = true
+		includeUnmonitored = true
+	}
+	if !includeExisting && !includeMissing {
+		includeExisting = true
+		includeMissing = true
+	}
 
 	for _, movie := range movies {
 		if movie.Monitored {
