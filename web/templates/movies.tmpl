@@ -7,7 +7,10 @@
     {{if .MetadataConfigured}}
     <p class="muted">Adult titles flagged: {{.AdultCount}}</p>
     {{if gt .Progress.Total 0}}
-    <p class="muted">Analysis progress: {{.Progress.Complete}} / {{.Progress.Total}} complete{{if gt .Progress.Pending 0}} ({{.Progress.Pending}} pending{{if gt .QueueDepth 0}}, queue depth {{.QueueDepth}}{{end}}){{end}}</p>
+    <div class="progress-container">
+        <div class="progress-bar"><span style="width: {{printf "%.1f" .Progress.Percent}}%;"></span></div>
+        <p class="muted">{{printf "%.1f" .Progress.Percent}}% complete · {{.Progress.Complete}} / {{.Progress.Total}} analyzed{{if gt .Progress.Pending 0}} · {{.Progress.Pending}} running{{end}}{{if gt .Progress.Scheduled 0}} · {{.Progress.Scheduled}} queued{{end}}{{if gt .QueueDepth 0}} · queue depth {{.QueueDepth}}{{end}}{{if .Progress.NextRetry}} · next retry {{.Progress.NextRetry}}{{end}}</p>
+    </div>
     {{end}}
     {{else}}
     <p class="muted">Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
@@ -33,14 +36,19 @@
                 {{range .Movies}}
                 <tr>
                     <td>
-                        <div>{{.Title}}</div>
+                        <div>
+                            {{if .RadarrLink}}<a class="title-link" href="{{.RadarrLink}}" target="_blank" rel="noopener">{{.Title}}</a>{{else}}{{.Title}}{{end}}
+                        </div>
                         {{if .ImdbID}}<div class="muted">IMDB: {{.ImdbID}}</div>{{end}}
                         {{if gt .TmdbID 0}}<div class="muted">TMDB: {{.TmdbID}}</div>{{end}}
+                        {{if .LastCheck}}<div class="muted">Last check: {{.LastCheck}}</div>{{end}}
                     </td>
                     <td>{{if gt .Year 0}}{{.Year}}{{else}}—{{end}}</td>
                     <td>
                         {{if .Pending}}
                         <span class="badge warning">Queued</span>
+                        {{else if .Scheduled}}
+                        <span class="badge info">Scheduled{{if .RetryETA}} · {{.RetryETA}}{{end}}</span>
                         {{else if .Adult}}
                         <span class="badge error">Adult</span>
                         {{else}}
@@ -71,9 +79,10 @@
                         </div>
                     </td>
                     <td>
-                        {{if .Warnings}}
+                        {{if or .Warnings (gt .Attempts 1)}}
                         <div class="warnings">
                             {{range .Warnings}}<span>⚠ {{.}}</span>{{end}}
+                            {{if gt .Attempts 1}}<span class="muted">Attempts: {{.Attempts}}</span>{{end}}
                         </div>
                         {{else}}
                         <span class="muted">None</span>

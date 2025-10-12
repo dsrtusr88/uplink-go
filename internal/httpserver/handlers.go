@@ -2,6 +2,7 @@ package httpserver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -25,9 +26,12 @@ type page struct {
 }
 
 type progressState struct {
-	Total    int
-	Complete int
-	Pending  int
+	Total     int
+	Complete  int
+	Pending   int
+	Scheduled int
+	Percent   float64
+	NextRetry string
 }
 
 func (s *Server) render(w http.ResponseWriter, p page) error {
@@ -62,17 +66,22 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	type movieRow struct {
-		Title    string
-		Year     int
-		TmdbID   int
-		ImdbID   string
-		Genres   []string
-		HasFile  bool
-		Adult    bool
-		Source   string
-		Reason   string
-		Warnings []string
-		Pending  bool
+		Title      string
+		Year       int
+		TmdbID     int
+		ImdbID     string
+		Genres     []string
+		HasFile    bool
+		Adult      bool
+		Source     string
+		Reason     string
+		Warnings   []string
+		Pending    bool
+		Scheduled  bool
+		Attempts   int
+		RetryETA   string
+		LastCheck  string
+		RadarrLink string
 	}
 	type data struct {
 		Title              string
@@ -83,6 +92,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		Flash              *flash
 		Progress           progressState
 		QueueDepth         int
+		RadarrBaseURL      string
 	}
 
 	d := data{Title: "Library"}
@@ -110,6 +120,8 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 
 	analyzer := s.analyzer()
 	d.MetadataConfigured = analyzer != nil
+	cfg := s.configCopy()
+	d.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
 
 	ids := make([]int, 0, len(movies))
 	for _, m := range movies {
@@ -120,6 +132,11 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 
 	completeCount := 0
 	pendingCount := 0
+	scheduledCount := 0
+	var nextRetry time.Time
+	now := time.Now()
+	queuedThisRequest := 0
+	const maxImmediateQueue = 8
 
 	for _, m := range movies {
 		row := movieRow{
@@ -130,12 +147,24 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 			Genres:  append([]string(nil), m.Genres...),
 			HasFile: m.HasFile,
 		}
+		if d.RadarrBaseURL != "" {
+			row.RadarrLink = fmt.Sprintf("%s/movie/%d", d.RadarrBaseURL, m.ID)
+		}
 
 		if analyzer != nil {
 			entry, ok := entryMap[m.ID]
 			if !ok {
-				entry = s.analysis.Enqueue(m.ID, toAnalyzeMovie(m))
+				entry = s.analysis.EnsureEntry(m.ID)
 				entryMap[m.ID] = entry
+			}
+
+			if !entry.Pending && !entry.Complete && queuedThisRequest < maxImmediateQueue {
+				queued := s.analysis.Enqueue(m.ID, toAnalyzeMovie(m))
+				if queued.Pending {
+					entry = queued
+					entryMap[m.ID] = entry
+					queuedThisRequest++
+				}
 			}
 
 			if entry.Pending && !entry.Complete {
@@ -151,10 +180,27 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 				if row.Adult {
 					d.AdultCount++
 				}
+				if !entry.Updated.IsZero() {
+					row.LastCheck = entry.Updated.Local().Format("Jan 2 15:04")
+				}
+				if entry.Attempts > 0 {
+					row.Attempts = entry.Attempts
+				}
 			} else {
-				row.Pending = true
-				pendingCount++
-				row.Warnings = append(row.Warnings, "Metadata analysis queued…")
+				row.Scheduled = true
+				scheduledCount++
+				if !entry.RetryAt.IsZero() {
+					if entry.RetryAt.After(now) {
+						row.RetryETA = entry.RetryAt.Local().Format("15:04")
+						if nextRetry.IsZero() || entry.RetryAt.Before(nextRetry) {
+							nextRetry = entry.RetryAt
+						}
+					}
+				}
+				row.Warnings = append(row.Warnings, "Awaiting background analysis…")
+				if entry.Attempts > 0 {
+					row.Attempts = entry.Attempts
+				}
 			}
 		} else {
 			row.Warnings = append(row.Warnings, "Metadata lookups are disabled. Provide TMDB and/or OMDb API keys in Settings.")
@@ -164,9 +210,16 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d.Progress = progressState{
-		Total:    len(movies),
-		Complete: completeCount,
-		Pending:  pendingCount,
+		Total:     len(movies),
+		Complete:  completeCount,
+		Pending:   pendingCount,
+		Scheduled: scheduledCount,
+	}
+	if d.Progress.Total > 0 {
+		d.Progress.Percent = (float64(d.Progress.Complete) / float64(d.Progress.Total)) * 100
+	}
+	if !nextRetry.IsZero() {
+		d.Progress.NextRetry = nextRetry.Local().Format("15:04")
 	}
 	d.QueueDepth = s.analysis.QueueDepth()
 
@@ -182,7 +235,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 
 	if len(d.Movies) == 0 {
 		d.Message = "Radarr returned an empty library."
-	} else if d.AdultCount == 0 && analyzer != nil {
+	} else if d.AdultCount == 0 && analyzer != nil && completeCount == len(d.Movies) {
 		d.Message = "No adult content detected in your library."
 	}
 

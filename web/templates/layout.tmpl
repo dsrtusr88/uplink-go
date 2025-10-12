@@ -176,6 +176,9 @@
             font-size: 0.85rem;
             color: var(--warning);
         }
+        .warnings .muted {
+            color: var(--muted);
+        }
         .status-grid {
             display: grid;
             gap: 18px;
@@ -194,6 +197,32 @@
         .status-card p {
             margin: 0;
             color: var(--muted);
+        }
+        .progress-container {
+            margin-top: 12px;
+        }
+        .progress-bar {
+            background: rgba(255,255,255,0.08);
+            border-radius: 999px;
+            height: 10px;
+            overflow: hidden;
+            margin-bottom: 8px;
+        }
+        .progress-bar span {
+            display: block;
+            height: 100%;
+            background: linear-gradient(135deg, var(--accent), #7c60ff);
+            border-radius: inherit;
+            transition: width 0.4s ease;
+        }
+        a.title-link {
+            color: var(--text);
+            text-decoration: none;
+            font-weight: 600;
+        }
+        a.title-link:hover,
+        a.title-link:focus {
+            color: var(--accent);
         }
         @media (max-width: 860px) {
             body {flex-direction: column;}
