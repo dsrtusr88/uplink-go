@@ -19,9 +19,9 @@
         <table>
             <thead>
                 <tr>
-                    <th>Title</th>
-                    <th>Year</th>
-                    <th>Status</th>
+                    <th class="sortable {{if eq .ActiveSort "title"}}active{{end}}" {{if eq .ActiveSort "title"}}aria-sort="ascending"{{end}}><a href="{{index .SortLinks "title"}}">Title{{if eq .ActiveSort "title"}}<span class="sort-indicator">▲</span>{{end}}</a></th>
+                    <th class="sortable {{if eq .ActiveSort "year"}}active{{end}}" {{if eq .ActiveSort "year"}}aria-sort="ascending"{{end}}><a href="{{index .SortLinks "year"}}">Year{{if eq .ActiveSort "year"}}<span class="sort-indicator">▲</span>{{end}}</a></th>
+                    <th class="sortable {{if eq .ActiveSort "status"}}active{{end}}" {{if eq .ActiveSort "status"}}aria-sort="ascending"{{end}}><a href="{{index .SortLinks "status"}}">Status{{if eq .ActiveSort "status"}}<span class="sort-indicator">▲</span>{{end}}</a></th>
                     <th>Source</th>
                     <th>Genres</th>
                     <th>Warnings</th>
@@ -88,6 +88,13 @@
             </tbody>
         </table>
     </div>
+    {{else}}
+    {{if .Message}}
+    <p class="muted">{{.Message}}</p>
+    {{else}}
+    <p class="muted">No movies match the current filters.</p>
+    {{end}}
+    {{end}}
 </div>
 
 <script>

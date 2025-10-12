@@ -145,6 +145,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	if statusCode != http.StatusOK {
 		w.WriteHeader(statusCode)
 	}
+}
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d})
 	if renderErr != nil {
