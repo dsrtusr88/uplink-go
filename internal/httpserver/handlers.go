@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -83,6 +84,14 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		LastCheck  string
 		RadarrLink string
 	}
+	type filterOption struct {
+		Value string
+		Label string
+	}
+	type formValue struct {
+		Name  string
+		Value string
+	}
 	type data struct {
 		Title              string
 		Movies             []movieRow
@@ -93,9 +102,90 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		Progress           progressState
 		QueueDepth         int
 		RadarrBaseURL      string
+		StatusOptions      []filterOption
+		ActiveStatus       string
+		ActiveSort         string
+		HiddenParams       []formValue
+		SortLinks          map[string]string
 	}
 
 	d := data{Title: "Library"}
+
+	cloneValues := func(values url.Values) url.Values {
+		dup := make(url.Values, len(values))
+		for k, vs := range values {
+			dup[k] = append([]string(nil), vs...)
+		}
+		return dup
+	}
+
+	buildURL := func(values url.Values) string {
+		encoded := values.Encode()
+		if encoded == "" {
+			return r.URL.Path
+		}
+		return r.URL.Path + "?" + encoded
+	}
+
+	normalizeStatus := func(value string) string {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "", "all":
+			return ""
+		case "pending", "scheduled", "adult", "clean":
+			return strings.ToLower(strings.TrimSpace(value))
+		default:
+			return ""
+		}
+	}
+
+	normalizeSort := func(value string) string {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "title", "year", "status":
+			return strings.ToLower(strings.TrimSpace(value))
+		default:
+			return "status"
+		}
+	}
+
+	rawQuery := r.URL.Query()
+	statusFilter := normalizeStatus(rawQuery.Get("status"))
+	sortKey := normalizeSort(rawQuery.Get("sort"))
+
+	sanitizedQuery := cloneValues(rawQuery)
+	if statusFilter == "" {
+		sanitizedQuery.Del("status")
+	} else {
+		sanitizedQuery.Set("status", statusFilter)
+	}
+	sanitizedQuery.Set("sort", sortKey)
+
+	d.ActiveStatus = statusFilter
+	d.ActiveSort = sortKey
+
+	d.HiddenParams = append(d.HiddenParams, formValue{Name: "sort", Value: sortKey})
+	for key, values := range sanitizedQuery {
+		if key == "status" || key == "sort" {
+			continue
+		}
+		for _, v := range values {
+			d.HiddenParams = append(d.HiddenParams, formValue{Name: key, Value: v})
+		}
+	}
+
+	d.SortLinks = make(map[string]string, 3)
+	for _, key := range []string{"status", "title", "year"} {
+		values := cloneValues(sanitizedQuery)
+		values.Set("sort", key)
+		d.SortLinks[key] = buildURL(values)
+	}
+
+	d.StatusOptions = []filterOption{
+		{Value: "", Label: "All"},
+		{Value: "pending", Label: "Pending"},
+		{Value: "scheduled", Label: "Scheduled"},
+		{Value: "adult", Label: "Adult"},
+		{Value: "clean", Label: "Clean"},
+	}
 
 	client := s.radarrClient()
 	if client == nil {
@@ -223,20 +313,83 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 	d.QueueDepth = s.analysis.QueueDepth()
 
-	sort.Slice(d.Movies, func(i, j int) bool {
-		if d.Movies[i].Adult != d.Movies[j].Adult {
-			return d.Movies[i].Adult
+	originalCount := len(d.Movies)
+
+	matchesStatus := func(row movieRow, filter string) bool {
+		switch filter {
+		case "pending":
+			return row.Pending
+		case "scheduled":
+			return row.Scheduled
+		case "adult":
+			return row.Adult
+		case "clean":
+			return !row.Pending && !row.Scheduled && !row.Adult
+		default:
+			return true
 		}
-		if d.Movies[i].Pending != d.Movies[j].Pending {
-			return d.Movies[i].Pending
+	}
+
+	if statusFilter != "" {
+		filtered := d.Movies[:0]
+		for _, row := range d.Movies {
+			if matchesStatus(row, statusFilter) {
+				filtered = append(filtered, row)
+			}
 		}
-		return d.Movies[i].Title < d.Movies[j].Title
+		d.Movies = filtered
+	}
+
+	statusRank := func(row movieRow) int {
+		switch {
+		case row.Adult:
+			return 0
+		case row.Pending:
+			return 1
+		case row.Scheduled:
+			return 2
+		default:
+			return 3
+		}
+	}
+
+	sort.SliceStable(d.Movies, func(i, j int) bool {
+		switch sortKey {
+		case "title":
+			if d.Movies[i].Title == d.Movies[j].Title {
+				return d.Movies[i].Year < d.Movies[j].Year
+			}
+			return d.Movies[i].Title < d.Movies[j].Title
+		case "year":
+			if d.Movies[i].Year == d.Movies[j].Year {
+				return d.Movies[i].Title < d.Movies[j].Title
+			}
+			if d.Movies[i].Year == 0 {
+				return false
+			}
+			if d.Movies[j].Year == 0 {
+				return true
+			}
+			return d.Movies[i].Year < d.Movies[j].Year
+		default:
+			rankI := statusRank(d.Movies[i])
+			rankJ := statusRank(d.Movies[j])
+			if rankI != rankJ {
+				return rankI < rankJ
+			}
+			return d.Movies[i].Title < d.Movies[j].Title
+		}
 	})
 
-	if len(d.Movies) == 0 {
+	switch {
+	case originalCount == 0:
 		d.Message = "Radarr returned an empty library."
-	} else if d.AdultCount == 0 && analyzer != nil && completeCount == len(d.Movies) {
+	case d.AdultCount == 0 && analyzer != nil && completeCount == originalCount:
 		d.Message = "No adult content detected in your library."
+	}
+
+	if len(d.Movies) == 0 && originalCount > 0 {
+		d.Message = "No movies match the current filters."
 	}
 
 	if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
