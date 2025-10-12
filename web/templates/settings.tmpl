@@ -13,8 +13,12 @@
             </div>
         </div>
         <h3 style="margin-top:28px;">Metadata Providers</h3>
-        <p class="muted">Supplying one or both keys enables automatic TMDB/IMDB lookups to detect adult content.</p>
+        <p class="muted">Provide your TPDB token to enable ThePornDB checks. TMDB/OMDb/IMDb keys remain optional fallbacks.</p>
         <div class="form-grid">
+            <div>
+                <label for="tpdb_apikey">TPDB API Token</label>
+                <input type="text" id="tpdb_apikey" name="tpdb_apikey" value="{{.TPDBKey}}" placeholder="theporndb api token">
+            </div>
             <div>
                 <label for="tmdb_apikey">TMDB API Key</label>
                 <input type="text" id="tmdb_apikey" name="tmdb_apikey" value="{{.TMDBKey}}" placeholder="tmdb api key">

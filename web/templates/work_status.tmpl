@@ -10,7 +10,7 @@
         </div>
         <div class="muted" id="work-status-queue" {{if not (gt .QueueDepth 0)}}style="display:none;"{{end}}>Queue depth: <span id="work-status-queue-depth">{{.QueueDepth}}</span></div>
     </div>
-    <p class="muted" id="work-status-metadata-disabled" {{if .MetadataConfigured}}style="display:none;"{{end}}>Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
+    <p class="muted" id="work-status-metadata-disabled" {{if .MetadataConfigured}}style="display:none;"{{end}}>Metadata checks are disabled until a TPDB token is configured.</p>
     <p class="muted" id="work-status-sync-status" {{if not .SyncPaused}}style="display:none;"{{end}}>Automatic library sync is paused.</p>
     <div class="button-group">
         <button type="button" id="work-status-refresh-btn" class="button-secondary">Refresh library</button>

@@ -94,6 +94,7 @@ func configSignature(cfg config.Config) string {
 	parts := []string{
 		strings.TrimSpace(cfg.RadarrURL),
 		strings.TrimSpace(cfg.RadarrKey),
+		strings.TrimSpace(cfg.TPDBKey),
 		strings.TrimSpace(cfg.TMDBKey),
 		strings.TrimSpace(cfg.OMDBKey),
 		strings.TrimSpace(cfg.IMDbKey),

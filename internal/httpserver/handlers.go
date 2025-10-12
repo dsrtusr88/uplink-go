@@ -110,6 +110,7 @@ type settingsPageData struct {
 	Title              string
 	RadarrURL          string
 	RadarrKey          string
+	TPDBKey            string
 	TMDBKey            string
 	OMDBKey            string
 	IMDbKey            string
@@ -588,6 +589,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		Title:              "Settings",
 		RadarrURL:          cfg.RadarrURL,
 		RadarrKey:          cfg.RadarrKey,
+		TPDBKey:            cfg.TPDBKey,
 		TMDBKey:            cfg.TMDBKey,
 		OMDBKey:            cfg.OMDBKey,
 		IMDbKey:            cfg.IMDbKey,
@@ -614,6 +616,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	radarrURL := strings.TrimSpace(r.FormValue("radarr_url"))
 	radarrKey := strings.TrimSpace(r.FormValue("radarr_apikey"))
 	tmdbKey := strings.TrimSpace(r.FormValue("tmdb_apikey"))
+	tpdbKey := strings.TrimSpace(r.FormValue("tpdb_apikey"))
 	omdbKey := strings.TrimSpace(r.FormValue("omdb_apikey"))
 	imdbKey := strings.TrimSpace(r.FormValue("imdb_apikey"))
 	includeMonitored := r.FormValue("include_monitored") != ""
@@ -624,6 +627,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	saveErr := s.updateConfig(func(cfg *config.Config) {
 		cfg.RadarrURL = radarrURL
 		cfg.RadarrKey = radarrKey
+		cfg.TPDBKey = tpdbKey
 		cfg.TMDBKey = tmdbKey
 		cfg.OMDBKey = omdbKey
 		cfg.IMDbKey = imdbKey
@@ -651,6 +655,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		Title:              "Settings",
 		RadarrURL:          radarrURL,
 		RadarrKey:          radarrKey,
+		TPDBKey:            tpdbKey,
 		TMDBKey:            tmdbKey,
 		OMDBKey:            omdbKey,
 		IMDbKey:            imdbKey,

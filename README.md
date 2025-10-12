@@ -50,6 +50,7 @@ binary. Set `UPLINK_CONFIG_PATH` if you need to store the file elsewhere.
 | ------------- | ----------- |
 | `RADARR_URL` | Base URL for Radarr, e.g. `http://localhost:7878`. |
 | `RADARR_APIKEY` | API key from Radarr → Settings → General. |
+| `TPDB_APIKEY` | Required for ThePornDB checks. |
 | `TMDB_APIKEY` | Enables TMDB lookups for adult flag detection. |
 | `OMDB_APIKEY` | Optional IMDb metadata fallback when TMDB is unavailable. |
 | `IMDB_APIKEY` | Optional key for imdb-api.com to call the official IMDb Title endpoint. |
@@ -61,7 +62,7 @@ assets.
 ## Features at a glance
 
 * ✅ Radarr connectivity test with instant feedback.
-* 🎬 Library table that highlights adult content and its source metadata.
+* 🎬 Library table that highlights adult content via ThePornDB, TMDB, and optional IMDb metadata.
 * 🧮 Background metadata queue with live progress so large libraries don't overwhelm TMDB/IMDb.
 * 🌓 Responsive, autobrr-inspired layout served directly from Go templates.
 * 🔐 Configuration persists between restarts via the `/config` volume.

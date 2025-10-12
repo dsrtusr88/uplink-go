@@ -14,6 +14,7 @@ import (
 type Config struct {
 	RadarrURL          string `yaml:"radarr_url"`
 	RadarrKey          string `yaml:"radarr_apikey"`
+	TPDBKey            string `yaml:"tpdb_apikey"`
 	TMDBKey            string `yaml:"tmdb_apikey"`
 	OMDBKey            string `yaml:"omdb_apikey"`
 	IMDbKey            string `yaml:"imdb_apikey"`
@@ -46,6 +47,7 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		RadarrURL:          os.Getenv("RADARR_URL"),
 		RadarrKey:          os.Getenv("RADARR_APIKEY"),
+		TPDBKey:            os.Getenv("TPDB_APIKEY"),
 		TMDBKey:            os.Getenv("TMDB_APIKEY"),
 		OMDBKey:            os.Getenv("OMDB_APIKEY"),
 		IMDbKey:            os.Getenv("IMDB_APIKEY"),
@@ -88,6 +90,9 @@ func (c *Config) Save() error {
 	lines := []string{
 		fmt.Sprintf("radarr_url: %s", strings.TrimSpace(c.RadarrURL)),
 		fmt.Sprintf("radarr_apikey: %s", strings.TrimSpace(c.RadarrKey)),
+	}
+	if c.TPDBKey != "" {
+		lines = append(lines, fmt.Sprintf("tpdb_apikey: %s", strings.TrimSpace(c.TPDBKey)))
 	}
 	if c.TMDBKey != "" {
 		lines = append(lines, fmt.Sprintf("tmdb_apikey: %s", strings.TrimSpace(c.TMDBKey)))
@@ -134,6 +139,8 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.RadarrURL = value
 		case "radarr_apikey":
 			cfg.RadarrKey = value
+		case "tpdb_apikey":
+			cfg.TPDBKey = value
 		case "tmdb_apikey":
 			cfg.TMDBKey = value
 		case "omdb_apikey":

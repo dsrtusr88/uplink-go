@@ -16,6 +16,7 @@ import (
 	"github.com/dsrtusr88/uplink-go/internal/omdb"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/dsrtusr88/uplink-go/internal/tmdb"
+	"github.com/dsrtusr88/uplink-go/internal/tpdb"
 )
 
 const (
@@ -256,6 +257,11 @@ func (s *Server) rebuildIntegrationsLocked() {
 		}
 	}
 
+	var tpdbClient *tpdb.Client
+	if s.cfg.TPDBKey != "" {
+		tpdbClient = tpdb.NewClient(s.cfg.TPDBKey)
+	}
+
 	var tmdbClient *tmdb.Client
 	if s.cfg.TMDBKey != "" {
 		tmdbClient = tmdb.NewClient(s.cfg.TMDBKey)
@@ -271,7 +277,7 @@ func (s *Server) rebuildIntegrationsLocked() {
 		imdbClient = imdb.NewClient(s.cfg.IMDbKey)
 	}
 
-	s.meta = analyze.NewService(tmdbClient, omdbClient, imdbClient)
+	s.meta = analyze.NewService(tmdbClient, omdbClient, imdbClient, tpdbClient)
 	if s.analysis != nil && s.cfg != nil {
 		s.analysis.UpdateConfig(*s.cfg)
 	}
