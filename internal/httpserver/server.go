@@ -12,6 +12,7 @@ import (
 
 	"github.com/dsrtusr88/uplink-go/internal/analyze"
 	"github.com/dsrtusr88/uplink-go/internal/config"
+	"github.com/dsrtusr88/uplink-go/internal/imdb"
 	"github.com/dsrtusr88/uplink-go/internal/omdb"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/dsrtusr88/uplink-go/internal/tmdb"
@@ -30,6 +31,7 @@ type Server struct {
 	router    *http.ServeMux
 	wrapped   http.Handler
 	templates *templateStore
+	analysis  *analysisCoordinator
 
 	mu   sync.RWMutex
 	cfg  *config.Config
@@ -53,12 +55,14 @@ func New() (*Server, error) {
 		router:    http.NewServeMux(),
 		templates: templates,
 		cfg:       cfg,
+		analysis:  newAnalysisCoordinator(256),
 	}
 	if dir := templates.Source(); dir != "" {
 		log.Printf("httpserver: using templates from %s", dir)
 	}
 	srv.registerRoutes()
 	srv.rebuildIntegrations()
+	srv.analysis.Start(srv)
 	srv.wrapped = srv.withMiddlewares(srv.router)
 
 	return srv, nil
@@ -201,7 +205,15 @@ func (s *Server) rebuildIntegrationsLocked() {
 		omdbClient = omdb.NewClient(s.cfg.OMDBKey)
 	}
 
-	s.meta = analyze.NewService(tmdbClient, omdbClient)
+	var imdbClient *imdb.Client
+	if s.cfg.IMDbKey != "" {
+		imdbClient = imdb.NewClient(s.cfg.IMDbKey)
+	}
+
+	s.meta = analyze.NewService(tmdbClient, omdbClient, imdbClient)
+	if s.analysis != nil {
+		s.analysis.Reset()
+	}
 }
 
 func (s *Server) testRadarr(ctx context.Context) (bool, string) {

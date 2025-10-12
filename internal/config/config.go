@@ -16,6 +16,7 @@ type Config struct {
 	RadarrKey string `yaml:"radarr_apikey"`
 	TMDBKey   string `yaml:"tmdb_apikey"`
 	OMDBKey   string `yaml:"omdb_apikey"`
+	IMDbKey   string `yaml:"imdb_apikey"`
 }
 
 // Path where we store the YAML file.
@@ -35,6 +36,7 @@ func Load() (*Config, error) {
 		RadarrKey: os.Getenv("RADARR_APIKEY"),
 		TMDBKey:   os.Getenv("TMDB_APIKEY"),
 		OMDBKey:   os.Getenv("OMDB_APIKEY"),
+		IMDbKey:   os.Getenv("IMDB_APIKEY"),
 	}
 
 	p, err := path()
@@ -77,6 +79,9 @@ func (c *Config) Save() error {
 	if c.OMDBKey != "" {
 		lines = append(lines, fmt.Sprintf("omdb_apikey: %s", strings.TrimSpace(c.OMDBKey)))
 	}
+	if c.IMDbKey != "" {
+		lines = append(lines, fmt.Sprintf("imdb_apikey: %s", strings.TrimSpace(c.IMDbKey)))
+	}
 	for _, line := range lines {
 		if _, err := writer.WriteString(line + "\n"); err != nil {
 			return err
@@ -111,6 +116,8 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.TMDBKey = value
 		case "omdb_apikey":
 			cfg.OMDBKey = value
+		case "imdb_apikey":
+			cfg.IMDbKey = value
 		}
 	}
 	return scanner.Err()

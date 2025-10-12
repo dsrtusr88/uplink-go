@@ -6,6 +6,9 @@
     {{end}}
     {{if .MetadataConfigured}}
     <p class="muted">Adult titles flagged: {{.AdultCount}}</p>
+    {{if gt .Progress.Total 0}}
+    <p class="muted">Analysis progress: {{.Progress.Complete}} / {{.Progress.Total}} complete{{if gt .Progress.Pending 0}} ({{.Progress.Pending}} pending{{if gt .QueueDepth 0}}, queue depth {{.QueueDepth}}{{end}}){{end}}</p>
+    {{end}}
     {{else}}
     <p class="muted">Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
     {{end}}
@@ -36,14 +39,18 @@
                     </td>
                     <td>{{if gt .Year 0}}{{.Year}}{{else}}—{{end}}</td>
                     <td>
-                        {{if .Adult}}
+                        {{if .Pending}}
+                        <span class="badge warning">Queued</span>
+                        {{else if .Adult}}
                         <span class="badge error">Adult</span>
                         {{else}}
                         <span class="badge success">Clean</span>
                         {{end}}
                     </td>
                     <td>
-                        {{if .Adult}}
+                        {{if .Pending}}
+                            <span class="muted">Awaiting metadata…</span>
+                        {{else if .Adult}}
                             {{if .Source}}
                                 <span class="muted">{{.Source}}</span>
                                 <div>{{.Reason}}</div>

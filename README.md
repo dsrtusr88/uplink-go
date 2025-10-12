@@ -2,9 +2,9 @@
 
 uplink-go is a self-hosted dashboard for keeping an eye on your Radarr library.
 It talks directly to your Radarr instance, builds a searchable catalogue of your
-movies, and cross-references each title with TMDB and OMDb/IMDB so adult content
-is easy to spot. The UI borrows the clean, dark aesthetic of the autobrr family
-of apps and is served directly by the Go binary.
+movies, and cross-references each title with TMDB plus optional OMDb/IMDb APIs so
+adult content is easy to spot. The UI borrows the clean, dark aesthetic of the
+autobrr family of apps and is served directly by the Go binary.
 
 ## Quick start
 
@@ -51,7 +51,8 @@ binary.
 | `RADARR_URL` | Base URL for Radarr, e.g. `http://localhost:7878`. |
 | `RADARR_APIKEY` | API key from Radarr → Settings → General. |
 | `TMDB_APIKEY` | Enables TMDB lookups for adult flag detection. |
-| `OMDB_APIKEY` | Optional IMDB metadata fallback when TMDB is unavailable. |
+| `OMDB_APIKEY` | Optional IMDb metadata fallback when TMDB is unavailable. |
+| `IMDB_APIKEY` | Optional key for imdb-api.com to call the official IMDb Title endpoint. |
 
 Template overrides are also supported. Point `TEMPLATE_DIR` at a directory that
 contains the `.tmpl` files and the server will load them instead of the bundled
@@ -61,15 +62,16 @@ assets.
 
 * ✅ Radarr connectivity test with instant feedback.
 * 🎬 Library table that highlights adult content and its source metadata.
+* 🧮 Background metadata queue with live progress so large libraries don't overwhelm TMDB/IMDb.
 * 🌓 Responsive, autobrr-inspired layout served directly from Go templates.
 * 🔐 Configuration persists between restarts via the `./data` volume.
 
 ## Architecture notes
 
-* `internal/radarr`, `internal/tmdb`, and `internal/omdb` are lightweight
+* `internal/radarr`, `internal/tmdb`, `internal/omdb`, and `internal/imdb` are lightweight
   clients around the respective APIs.
-* `internal/analyze` coordinates metadata lookups and produces the adult-content
-  verdicts consumed by the UI.
+* `internal/analyze` coordinates TMDB/OMDb/IMDb metadata lookups and feeds the
+  throttled background queue that powers the UI verdicts.
 * `internal/httpserver` hosts the UI, template rendering, and configuration
   lifecycle.
 
