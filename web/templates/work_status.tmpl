@@ -1,0 +1,373 @@
+{{define "workstatus.content"}}
+<div class="card" id="work-status-card" data-refresh-interval="5000" data-sync-paused="{{.SyncPaused}}">
+    <h2>Library Work Status</h2>
+    <p class="muted" id="work-status-message" {{if not .Message}}style="display:none;"{{end}}>{{.Message}}</p>
+    <div id="work-status-metadata-enabled" {{if not .MetadataConfigured}}style="display:none;"{{end}}>
+        <p class="muted">Adult titles flagged: <span id="work-status-adult-count">{{.AdultCount}}</span></p>
+        <div class="progress-container" id="work-status-progress-container" {{if not (gt .Progress.Total 0)}}style="display:none;"{{end}}>
+            <div class="progress-bar"><span id="work-status-progress-bar" style="width: {{printf "%.1f" .Progress.Percent}}%;"></span></div>
+            <p class="muted" id="work-status-progress-text">{{if gt .Progress.Total 0}}{{printf "%.1f" .Progress.Percent}}% complete · {{.Progress.Complete}} / {{.Progress.Total}} analyzed{{if gt .Progress.Pending 0}} · {{.Progress.Pending}} running{{end}}{{if gt .Progress.Scheduled 0}} · {{.Progress.Scheduled}} queued{{end}}{{if gt .QueueDepth 0}} · queue depth {{.QueueDepth}}{{end}}{{if .Progress.NextRetry}} · next retry {{.Progress.NextRetry}}{{end}}{{end}}</p>
+        </div>
+        <div class="muted" id="work-status-queue" {{if not (gt .QueueDepth 0)}}style="display:none;"{{end}}>Queue depth: <span id="work-status-queue-depth">{{.QueueDepth}}</span></div>
+    </div>
+    <p class="muted" id="work-status-metadata-disabled" {{if .MetadataConfigured}}style="display:none;"{{end}}>Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
+    <p class="muted" id="work-status-sync-status" {{if not .SyncPaused}}style="display:none;"{{end}}>Automatic library sync is paused.</p>
+    <div class="button-group">
+        <button type="button" id="work-status-refresh-btn" class="button-secondary">Refresh library</button>
+        <button type="button" id="work-status-toggle-sync" class="button-secondary">{{if .SyncPaused}}Resume auto-sync{{else}}Pause auto-sync{{end}}</button>
+    </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+    const statusCard = document.getElementById('work-status-card');
+    if (!statusCard) {
+        return;
+    }
+
+    const messageEl = document.getElementById('work-status-message');
+    const metadataEnabledEl = document.getElementById('work-status-metadata-enabled');
+    const metadataDisabledEl = document.getElementById('work-status-metadata-disabled');
+    const adultCountEl = document.getElementById('work-status-adult-count');
+    const progressContainer = document.getElementById('work-status-progress-container');
+    const progressBar = document.getElementById('work-status-progress-bar');
+    const progressText = document.getElementById('work-status-progress-text');
+    const queueInfo = document.getElementById('work-status-queue');
+    const queueDepthEl = document.getElementById('work-status-queue-depth');
+    const syncStatusEl = document.getElementById('work-status-sync-status');
+    const refreshButton = document.getElementById('work-status-refresh-btn');
+    const toggleSyncButton = document.getElementById('work-status-toggle-sync');
+
+    const defaultMessageClasses = messageEl ? messageEl.className : '';
+    const refreshAttr = parseInt(statusCard.dataset.refreshInterval || '5000', 10);
+    const POLL_INTERVAL_MS = Number.isFinite(refreshAttr) && refreshAttr > 0 ? refreshAttr : 5000;
+
+    let syncPaused = statusCard.dataset.syncPaused === 'true';
+    updateSyncControls(syncPaused);
+
+    function buildStatusURL() {
+        const url = new URL('/api/movies/status', window.location.origin);
+        url.searchParams.set('page', '1');
+        url.searchParams.set('per_page', '1');
+        url.searchParams.set('sort', 'status');
+        return url;
+    }
+
+    function setMessage(message, isError) {
+        if (!messageEl) {
+            return;
+        }
+        messageEl.textContent = message || '';
+        messageEl.style.display = message ? '' : 'none';
+        if (defaultMessageClasses) {
+            messageEl.className = defaultMessageClasses;
+        }
+        if (isError) {
+            messageEl.classList.remove('muted');
+        } else if (defaultMessageClasses && defaultMessageClasses.indexOf('muted') >= 0) {
+            messageEl.classList.add('muted');
+        }
+    }
+
+    function buildProgressText(data) {
+        const progress = data.progress || {};
+        if (!progress.total) {
+            return '';
+        }
+        const percent = typeof progress.percent === 'number' ? progress.percent : 0;
+        const parts = [];
+        parts.push(`${percent.toFixed(1)}% complete · ${progress.complete || 0} / ${progress.total} analyzed`);
+        if (progress.pending) {
+            parts.push(`${progress.pending} running`);
+        }
+        if (progress.scheduled) {
+            parts.push(`${progress.scheduled} queued`);
+        }
+        if (typeof data.queueDepth === 'number' && data.queueDepth > 0) {
+            parts.push(`queue depth ${data.queueDepth}`);
+        }
+        if (progress.nextRetry) {
+            parts.push(`next retry ${progress.nextRetry}`);
+        }
+        return parts.join(' · ');
+    }
+
+    function updateSyncControls(paused) {
+        syncPaused = Boolean(paused);
+        statusCard.dataset.syncPaused = syncPaused ? 'true' : 'false';
+        if (toggleSyncButton) {
+            toggleSyncButton.textContent = syncPaused ? 'Resume auto-sync' : 'Pause auto-sync';
+            toggleSyncButton.dataset.state = syncPaused ? 'paused' : 'running';
+            toggleSyncButton.disabled = false;
+        }
+        if (syncStatusEl) {
+            syncStatusEl.style.display = syncPaused ? '' : 'none';
+        }
+    }
+
+    function handleError(message) {
+        setMessage(message, true);
+        if (progressContainer) {
+            progressContainer.style.display = 'none';
+        }
+        if (queueInfo) {
+            queueInfo.style.display = 'none';
+        }
+    }
+
+    function renderStatus(data) {
+        const isError = Boolean(data.error);
+        setMessage(data.error || data.message || '', isError);
+
+        updateSyncControls(Boolean(data.syncPaused));
+
+        if (metadataEnabledEl) {
+            metadataEnabledEl.style.display = data.metadataConfigured ? '' : 'none';
+        }
+        if (metadataDisabledEl) {
+            metadataDisabledEl.style.display = data.metadataConfigured ? 'none' : '';
+        }
+        if (adultCountEl) {
+            adultCountEl.textContent = (data.adultCount ?? 0).toString();
+        }
+
+        if (progressContainer) {
+            if (data.metadataConfigured && data.progress && data.progress.total) {
+                progressContainer.style.display = '';
+                const percent = typeof data.progress.percent === 'number' ? data.progress.percent : 0;
+                if (progressBar) {
+                    const clamped = Math.max(0, Math.min(100, percent));
+                    progressBar.style.width = `${clamped.toFixed(1)}%`;
+                }
+                if (progressText) {
+                    progressText.textContent = buildProgressText(data);
+                    progressText.style.display = '';
+                }
+            } else {
+                progressContainer.style.display = 'none';
+                if (progressBar) {
+                    progressBar.style.width = '0%';
+                }
+                if (progressText) {
+                    progressText.textContent = '';
+                    progressText.style.display = 'none';
+                }
+            }
+        }
+
+        if (queueInfo) {
+            const depth = typeof data.queueDepth === 'number' ? data.queueDepth : 0;
+            if (depth > 0) {
+                queueInfo.style.display = '';
+                if (queueDepthEl) {
+                    queueDepthEl.textContent = depth.toString();
+                }
+            } else {
+                queueInfo.style.display = 'none';
+            }
+        }
+    }
+
+    let latestStatusRequest = 0;
+    let activeRequestController = null;
+
+    function cancelOngoingRequest() {
+        if (activeRequestController) {
+            try {
+                activeRequestController.abort();
+            } catch (err) {
+                // ignore abort errors
+            }
+            activeRequestController = null;
+        }
+    }
+
+    async function fetchStatus() {
+        const requestToken = ++latestStatusRequest;
+        cancelOngoingRequest();
+        const controller = new AbortController();
+        activeRequestController = controller;
+        try {
+            const requestURL = buildStatusURL();
+            const response = await fetch(requestURL.toString(), {
+                headers: { 'Accept': 'application/json' },
+                cache: 'no-store',
+                credentials: 'same-origin',
+                signal: controller.signal,
+            });
+            let payload = {};
+            try {
+                payload = await response.json();
+            } catch (err) {
+                payload = {};
+            }
+            if (controller.signal.aborted || requestToken !== latestStatusRequest) {
+                return null;
+            }
+            if (!response.ok) {
+                handleError(payload.error || 'Failed to load work status');
+                return null;
+            }
+            renderStatus(payload);
+            return payload;
+        } catch (err) {
+            if (controller.signal.aborted || requestToken !== latestStatusRequest) {
+                return null;
+            }
+            console.error('work status refresh failed', err);
+            handleError('Unable to refresh work status.');
+            return null;
+        } finally {
+            if (activeRequestController === controller) {
+                activeRequestController = null;
+            }
+        }
+    }
+
+    if (refreshButton) {
+        const defaultLabel = refreshButton.textContent;
+        refreshButton.addEventListener('click', async () => {
+            refreshButton.disabled = true;
+            refreshButton.textContent = 'Refreshing…';
+            try {
+                const response = await fetch('/api/movies/sync', { method: 'POST', headers: { 'Accept': 'application/json' } });
+                let payload = {};
+                try {
+                    payload = await response.json();
+                } catch (err) {
+                    payload = {};
+                }
+                if (!response.ok) {
+                    handleError(payload.error || 'Failed to queue library refresh.');
+                } else {
+                    setMessage('Library refresh queued.', false);
+                }
+            } catch (err) {
+                console.error('library refresh failed', err);
+                handleError('Failed to queue library refresh.');
+            } finally {
+                refreshButton.disabled = false;
+                refreshButton.textContent = defaultLabel;
+            }
+        });
+    }
+
+    if (toggleSyncButton) {
+        toggleSyncButton.addEventListener('click', async () => {
+            const targetPaused = !syncPaused;
+            toggleSyncButton.disabled = true;
+            const endpoint = targetPaused ? '/api/movies/sync/pause' : '/api/movies/sync/resume';
+            try {
+                const response = await fetch(endpoint, { method: 'POST', headers: { 'Accept': 'application/json' } });
+                let payload = {};
+                try {
+                    payload = await response.json();
+                } catch (err) {
+                    payload = {};
+                }
+                if (!response.ok) {
+                    handleError(payload.error || 'Failed to update sync state.');
+                    toggleSyncButton.disabled = false;
+                    return;
+                }
+                updateSyncControls(targetPaused);
+                setMessage(targetPaused ? 'Automatic library sync paused.' : 'Automatic library sync resumed.', false);
+            } catch (err) {
+                console.error('toggle sync failed', err);
+                handleError('Failed to update sync state.');
+                toggleSyncButton.disabled = false;
+                return;
+            }
+        });
+    }
+
+    let eventSource = null;
+    let retryTimer = null;
+    let pollTimer = null;
+
+    function startPolling() {
+        if (pollTimer) {
+            return;
+        }
+        pollTimer = window.setInterval(() => {
+            if (!document.hidden) {
+                fetchStatus();
+            }
+        }, POLL_INTERVAL_MS);
+    }
+
+    function stopPolling() {
+        if (pollTimer) {
+            window.clearInterval(pollTimer);
+            pollTimer = null;
+        }
+    }
+
+    function connectStream() {
+        if (!window.EventSource) {
+            startPolling();
+            return;
+        }
+        if (eventSource) {
+            eventSource.close();
+        }
+        const streamURL = new URL('/api/movies/stream', window.location.origin);
+        eventSource = new EventSource(streamURL.toString());
+        eventSource.onopen = () => {
+            if (retryTimer) {
+                window.clearTimeout(retryTimer);
+                retryTimer = null;
+            }
+            stopPolling();
+        };
+        eventSource.addEventListener('refresh', () => {
+            fetchStatus();
+        });
+        eventSource.onerror = () => {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+            startPolling();
+            if (!retryTimer) {
+                retryTimer = window.setTimeout(() => {
+                    retryTimer = null;
+                    connectStream();
+                }, 5000);
+            }
+        };
+    }
+
+    fetchStatus().finally(() => {
+        connectStream();
+        startPolling();
+    });
+
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+            startPolling();
+            return;
+        }
+        fetchStatus();
+        connectStream();
+    });
+
+    window.addEventListener('beforeunload', () => {
+        cancelOngoingRequest();
+        if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+        }
+        stopPolling();
+        if (retryTimer) {
+            window.clearTimeout(retryTimer);
+            retryTimer = null;
+        }
+    });
+});
+</script>
+{{end}}

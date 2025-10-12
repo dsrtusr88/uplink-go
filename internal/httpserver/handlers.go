@@ -64,6 +64,17 @@ type moviesPageData struct {
 	SyncPaused         bool
 }
 
+type workStatusPageData struct {
+	Title              string
+	Message            string
+	AdultCount         int
+	MetadataConfigured bool
+	Progress           progressState
+	QueueDepth         int
+	SyncPaused         bool
+	Flash              *flash
+}
+
 type moviesStatusResponse struct {
 	Progress           progressState     `json:"progress"`
 	QueueDepth         int               `json:"queueDepth"`
@@ -221,6 +232,45 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d})
+	if renderErr != nil {
+		http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		return
+	}
+}
+
+func (s *Server) handleWorkStatus(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+
+	collection, err := s.collectMovies(ctx)
+
+	statusCode := http.StatusOK
+	if err != nil {
+		if errors.Is(err, errRadarrUnavailable) {
+			statusCode = http.StatusServiceUnavailable
+		} else {
+			statusCode = http.StatusBadGateway
+		}
+		if collection.Message == "" {
+			collection.Message = "Failed to load library status."
+		}
+	}
+
+	d := workStatusPageData{
+		Title:              "Work Status",
+		Message:            collection.Message,
+		AdultCount:         collection.AdultCount,
+		MetadataConfigured: collection.MetadataConfigured,
+		Progress:           collection.Progress,
+		QueueDepth:         collection.QueueDepth,
+		SyncPaused:         s.isLibrarySyncPaused(),
+	}
+
+	if statusCode != http.StatusOK {
+		w.WriteHeader(statusCode)
+	}
+
+	renderErr := s.render(w, page{Title: d.Title, Template: "workstatus.content", Flash: d.Flash, Data: d})
 	if renderErr != nil {
 		http.Error(w, renderErr.Error(), http.StatusInternalServerError)
 		return

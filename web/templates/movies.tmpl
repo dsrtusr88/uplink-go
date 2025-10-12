@@ -1,25 +1,8 @@
 {{define "movies.content"}}
-<div class="card" id="movies-overview" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-sync-paused="{{.SyncPaused}}">
-    <h2>Library Overview</h2>
-    <p class="muted" id="movies-status-message" {{if not .Message}}style="display:none;"{{end}}>{{.Message}}</p>
-    <div id="movies-metadata-enabled" {{if not .MetadataConfigured}}style="display:none;"{{end}}>
-        <p class="muted">Adult titles flagged: <span id="movies-adult-count">{{.AdultCount}}</span></p>
-        <div class="progress-container" id="movies-progress-container" {{if not (gt .Progress.Total 0)}}style="display:none;"{{end}}>
-            <div class="progress-bar"><span id="movies-progress-bar" style="width: {{printf "%.1f" .Progress.Percent}}%;"></span></div>
-            <p class="muted" id="movies-progress-text">{{if gt .Progress.Total 0}}{{printf "%.1f" .Progress.Percent}}% complete · {{.Progress.Complete}} / {{.Progress.Total}} analyzed{{if gt .Progress.Pending 0}} · {{.Progress.Pending}} running{{end}}{{if gt .Progress.Scheduled 0}} · {{.Progress.Scheduled}} queued{{end}}{{if gt .QueueDepth 0}} · queue depth {{.QueueDepth}}{{end}}{{if .Progress.NextRetry}} · next retry {{.Progress.NextRetry}}{{end}}{{end}}</p>
-        </div>
-        <p class="muted" id="movies-sync-status" {{if not .SyncPaused}}style="display:none;"{{end}}>Automatic library sync is paused.</p>
-    </div>
-    <p class="muted" id="movies-metadata-disabled" {{if .MetadataConfigured}}style="display:none;"{{end}}>Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
-</div>
-
-<div class="card" id="movies-table-card" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}" data-active-sort="{{.ActiveSort}}" data-status-filter="{{.StatusFilter}}" data-sync-paused="{{.SyncPaused}}">
+<div class="card" id="movies-table-card" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}" data-active-sort="{{.ActiveSort}}" data-status-filter="{{.StatusFilter}}" data-per-page-param="{{.PerPageParam}}">
     <h2>Indexed Movies</h2>
+    <p class="muted" id="movies-status-message" {{if not .Message}}style="display:none;"{{end}}>{{.Message}}</p>
     <div class="table-controls">
-        <div class="button-group">
-            <button type="button" id="movies-refresh-btn" class="button-secondary">Refresh library</button>
-            <button type="button" id="movies-toggle-sync" class="button-secondary">{{if .SyncPaused}}Resume auto-sync{{else}}Pause auto-sync{{end}}</button>
-        </div>
         <form class="filter-form" id="movies-filter-form" onsubmit="return false;">
             <label for="movies-status-filter">Status</label>
             <select id="movies-status-filter" name="status">
@@ -140,33 +123,19 @@
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-    const overviewCard = document.getElementById('movies-overview');
     const tableCard = document.getElementById('movies-table-card');
-    if (!overviewCard || !tableCard) {
+    if (!tableCard) {
         return;
     }
 
     const statusMessageEl = document.getElementById('movies-status-message');
-    const metadataEnabledEl = document.getElementById('movies-metadata-enabled');
-    const metadataDisabledEl = document.getElementById('movies-metadata-disabled');
-    const adultCountEl = document.getElementById('movies-adult-count');
-    const progressContainer = document.getElementById('movies-progress-container');
-    const progressBar = document.getElementById('movies-progress-bar');
-    const progressText = document.getElementById('movies-progress-text');
     const tableWrapper = document.getElementById('movies-table-wrapper');
     const tableBody = document.getElementById('movies-table-body');
     const emptyState = document.getElementById('movies-table-empty');
-    const refreshButton = document.getElementById('movies-refresh-btn');
-    const toggleSyncButton = document.getElementById('movies-toggle-sync');
     const filterSelect = document.getElementById('movies-status-filter');
-    const syncStatusEl = document.getElementById('movies-sync-status');
-
-    if (!tableBody) {
-        return;
-    }
 
     const defaultMessageClasses = statusMessageEl ? statusMessageEl.className : '';
-    const refreshAttr = parseInt(overviewCard.dataset.refreshInterval || '5000', 10);
+    const refreshAttr = parseInt(tableCard.dataset.refreshInterval || '5000', 10);
     const POLL_INTERVAL_MS = Number.isFinite(refreshAttr) && refreshAttr > 0 ? refreshAttr : 5000;
 
     const params = new URLSearchParams(window.location.search);
@@ -177,7 +146,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const perPageRaw = parseInt(params.get('per_page') || params.get('pageSize') || tableCard.dataset.perPage || '10', 10);
     const perPage = Number.isFinite(perPageRaw) && perPageRaw > 0 ? perPageRaw : 10;
     let effectivePerPage = perPage;
-    let perPageParamName = params.has('pageSize') ? 'pageSize' : 'per_page';
+    let perPageParamName = params.has('pageSize') ? 'pageSize' : (tableCard.dataset.perPageParam || 'per_page');
 
     let currentSort = (params.get('sort') || tableCard.dataset.activeSort || 'status').toLowerCase();
     if (!['title', 'year', 'status'].includes(currentSort)) {
@@ -185,22 +154,6 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     let activeFilter = params.get('status') || tableCard.dataset.statusFilter || '';
 
-    function buildStatusURL() {
-        const url = new URL('/api/movies/status', window.location.origin);
-        url.searchParams.set('page', currentPage.toString());
-        const paramName = perPageParamName || 'per_page';
-        if (paramName) {
-            url.searchParams.set(paramName, effectivePerPage.toString());
-        }
-        url.searchParams.set('sort', currentSort);
-        if (activeFilter) {
-            url.searchParams.set('status', activeFilter);
-        }
-        return url;
-    }
-
-    let syncPaused = overviewCard.dataset.syncPaused === 'true';
-    updateSyncControls(syncPaused);
     if (filterSelect) {
         filterSelect.value = activeFilter;
     }
@@ -223,41 +176,18 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
-    function buildProgressText(data) {
-        const progress = data.progress || {};
-        if (!progress.total) {
-            return '';
+    function buildStatusURL() {
+        const url = new URL('/api/movies/status', window.location.origin);
+        url.searchParams.set('page', currentPage.toString());
+        const paramName = perPageParamName || 'per_page';
+        if (paramName) {
+            url.searchParams.set(paramName, effectivePerPage.toString());
         }
-        const percent = typeof progress.percent === 'number' ? progress.percent : 0;
-        const parts = [];
-        parts.push(`${percent.toFixed(1)}% complete · ${progress.complete || 0} / ${progress.total} analyzed`);
-        if (progress.pending) {
-            parts.push(`${progress.pending} running`);
+        url.searchParams.set('sort', currentSort);
+        if (activeFilter) {
+            url.searchParams.set('status', activeFilter);
         }
-        if (progress.scheduled) {
-            parts.push(`${progress.scheduled} queued`);
-        }
-        if (typeof data.queueDepth === 'number' && data.queueDepth > 0) {
-            parts.push(`queue depth ${data.queueDepth}`);
-        }
-        if (progress.nextRetry) {
-            parts.push(`next retry ${progress.nextRetry}`);
-        }
-        return parts.join(' · ');
-    }
-
-    function updateSyncControls(paused) {
-        syncPaused = Boolean(paused);
-        if (toggleSyncButton) {
-            toggleSyncButton.textContent = syncPaused ? 'Resume auto-sync' : 'Pause auto-sync';
-            toggleSyncButton.dataset.state = syncPaused ? 'paused' : 'running';
-            toggleSyncButton.disabled = false;
-        }
-        overviewCard.dataset.syncPaused = syncPaused ? 'true' : 'false';
-        tableCard.dataset.syncPaused = syncPaused ? 'true' : 'false';
-        if (syncStatusEl) {
-            syncStatusEl.style.display = syncPaused ? '' : 'none';
-        }
+        return url;
     }
 
     function createCell(tag = 'td') {
@@ -456,42 +386,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const isError = Boolean(data.error);
         setMessage(data.error || data.message || '', isError);
 
-        updateSyncControls(Boolean(data.syncPaused));
-
-        if (metadataEnabledEl) {
-            metadataEnabledEl.style.display = data.metadataConfigured ? '' : 'none';
-        }
-        if (metadataDisabledEl) {
-            metadataDisabledEl.style.display = data.metadataConfigured ? 'none' : '';
-        }
-        if (adultCountEl) {
-            adultCountEl.textContent = (data.adultCount ?? 0).toString();
-        }
-
-        if (progressContainer) {
-            if (data.metadataConfigured && data.progress && data.progress.total) {
-                progressContainer.style.display = '';
-                const percent = typeof data.progress.percent === 'number' ? data.progress.percent : 0;
-                if (progressBar) {
-                    const clamped = Math.max(0, Math.min(100, percent));
-                    progressBar.style.width = `${clamped.toFixed(1)}%`;
-                }
-                if (progressText) {
-                    progressText.textContent = buildProgressText(data);
-                    progressText.style.display = '';
-                }
-            } else {
-                progressContainer.style.display = 'none';
-                if (progressBar) {
-                    progressBar.style.width = '0%';
-                }
-                if (progressText) {
-                    progressText.textContent = '';
-                    progressText.style.display = 'none';
-                }
-            }
-        }
-
         renderTable(data.movies || []);
 
         if (typeof data.activeSort === 'string' && data.activeSort) {
@@ -515,6 +409,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (typeof data.perPageParam === 'string' && data.perPageParam) {
             perPageParamName = data.perPageParam;
+            tableCard.dataset.perPageParam = data.perPageParam;
         }
 
         tableCard.dataset.total = (data.total ?? 0).toString();
@@ -533,9 +428,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function handleError(message) {
         setMessage(message, true);
-        if (progressContainer) {
-            progressContainer.style.display = 'none';
-        }
+        renderTable([]);
     }
 
     let latestStatusRequest = 0;
@@ -592,63 +485,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 activeRequestController = null;
             }
         }
-    }
-
-    if (refreshButton) {
-        const defaultLabel = refreshButton.textContent;
-        refreshButton.addEventListener('click', async () => {
-            refreshButton.disabled = true;
-            refreshButton.textContent = 'Refreshing…';
-            try {
-                const response = await fetch('/api/movies/sync', { method: 'POST', headers: { 'Accept': 'application/json' } });
-                let payload = {};
-                try {
-                    payload = await response.json();
-                } catch (err) {
-                    payload = {};
-                }
-                if (!response.ok) {
-                    handleError(payload.error || 'Failed to queue library refresh.');
-                } else {
-                    setMessage('Library refresh queued.', false);
-                }
-            } catch (err) {
-                console.error('library refresh failed', err);
-                handleError('Failed to queue library refresh.');
-            } finally {
-                refreshButton.disabled = false;
-                refreshButton.textContent = defaultLabel;
-            }
-        });
-    }
-
-    if (toggleSyncButton) {
-        toggleSyncButton.addEventListener('click', async () => {
-            const targetPaused = !syncPaused;
-            toggleSyncButton.disabled = true;
-            const endpoint = targetPaused ? '/api/movies/sync/pause' : '/api/movies/sync/resume';
-            try {
-                const response = await fetch(endpoint, { method: 'POST', headers: { 'Accept': 'application/json' } });
-                let payload = {};
-                try {
-                    payload = await response.json();
-                } catch (err) {
-                    payload = {};
-                }
-                if (!response.ok) {
-                    handleError(payload.error || 'Failed to update sync state.');
-                    toggleSyncButton.disabled = false;
-                    return;
-                }
-                updateSyncControls(targetPaused);
-                setMessage(targetPaused ? 'Automatic library sync paused.' : 'Automatic library sync resumed.', false);
-            } catch (err) {
-                console.error('toggle sync failed', err);
-                handleError('Failed to update sync state.');
-                toggleSyncButton.disabled = false;
-                return;
-            }
-        });
     }
 
     if (filterSelect) {
@@ -799,5 +635,4 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 });
 </script>
-
 {{end}}
