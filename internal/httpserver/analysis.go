@@ -3,10 +3,13 @@ package httpserver
 import (
 	"context"
 	"errors"
+	"log"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/dsrtusr88/uplink-go/internal/analyze"
+	"github.com/dsrtusr88/uplink-go/internal/config"
 )
 
 type analysisJob struct {
@@ -27,16 +30,21 @@ type analysisCoordinator struct {
 	jobs    chan analysisJob
 	entries map[int]*analysisEntry
 	once    sync.Once
+	store   *analysisStore
+	config  string
 }
 
-func newAnalysisCoordinator(buffer int) *analysisCoordinator {
+func newAnalysisCoordinator(buffer int, cfg config.Config) *analysisCoordinator {
 	if buffer <= 0 {
 		buffer = 64
 	}
-	return &analysisCoordinator{
+	ac := &analysisCoordinator{
 		jobs:    make(chan analysisJob, buffer),
 		entries: make(map[int]*analysisEntry),
+		store:   newAnalysisStore(),
 	}
+	ac.bootstrap(cfg)
+	return ac
 }
 
 func (a *analysisCoordinator) Start(s *Server) {
@@ -92,7 +100,16 @@ func (a *analysisCoordinator) complete(id int, res analyze.Result, err error) {
 		entry.LastError = ""
 	}
 	entry.Updated = time.Now()
+
+	snapshot := a.persistLocked()
+	store := a.store
 	a.mu.Unlock()
+
+	if store != nil && snapshot != nil {
+		if err := store.Save(snapshot); err != nil {
+			log.Printf("httpserver: persist analysis cache: %v", err)
+		}
+	}
 }
 
 func containsWarning(warnings []string, needle string) bool {
@@ -173,5 +190,132 @@ func (a *analysisCoordinator) Reset() {
 	}
 	a.mu.Lock()
 	a.entries = make(map[int]*analysisEntry)
+	store := a.store
 	a.mu.Unlock()
+
+	if store != nil {
+		if err := store.Delete(); err != nil {
+			log.Printf("httpserver: remove analysis cache: %v", err)
+		}
+	}
+}
+
+func (a *analysisCoordinator) UpdateConfig(cfg config.Config) {
+	if a == nil {
+		return
+	}
+
+	sig := configSignature(cfg)
+	a.mu.Lock()
+	if a.config == "" {
+		a.config = sig
+		snapshot := a.persistLocked()
+		store := a.store
+		a.mu.Unlock()
+		if store != nil && snapshot != nil {
+			if err := store.Save(snapshot); err != nil {
+				log.Printf("httpserver: persist analysis cache: %v", err)
+			}
+		}
+		return
+	}
+	if a.config == sig {
+		a.mu.Unlock()
+		return
+	}
+
+	a.entries = make(map[int]*analysisEntry)
+	a.config = sig
+	store := a.store
+	a.mu.Unlock()
+
+	if store != nil {
+		if err := store.Delete(); err != nil {
+			log.Printf("httpserver: remove analysis cache: %v", err)
+		}
+	}
+}
+
+func (a *analysisCoordinator) bootstrap(cfg config.Config) {
+	if a == nil {
+		return
+	}
+	sig := configSignature(cfg)
+	if a.store == nil {
+		a.config = sig
+		return
+	}
+
+	persisted, err := a.store.Load()
+	if err != nil {
+		log.Printf("httpserver: load analysis cache: %v", err)
+		if err := a.store.Delete(); err != nil {
+			log.Printf("httpserver: remove analysis cache: %v", err)
+		}
+		a.config = sig
+		return
+	}
+
+	if persisted == nil {
+		a.config = sig
+		return
+	}
+
+	if persisted.Version != 0 && persisted.Version != analysisStoreVersion {
+		log.Printf("httpserver: incompatible analysis cache version %d, expected %d", persisted.Version, analysisStoreVersion)
+		if err := a.store.Delete(); err != nil {
+			log.Printf("httpserver: remove analysis cache: %v", err)
+		}
+		a.config = sig
+		return
+	}
+
+	if persisted.ConfigSignature != "" && persisted.ConfigSignature != sig {
+		if len(persisted.Entries) > 0 {
+			log.Printf("httpserver: discarding %d cached analysis entries due to configuration change", len(persisted.Entries))
+		}
+		if err := a.store.Delete(); err != nil {
+			log.Printf("httpserver: remove analysis cache: %v", err)
+		}
+		a.config = sig
+		return
+	}
+
+	for key, entry := range persisted.Entries {
+		id, err := strconv.Atoi(key)
+		if err != nil {
+			log.Printf("httpserver: invalid analysis cache key %q: %v", key, err)
+			continue
+		}
+		snapshot := entry
+		a.entries[id] = &snapshot
+	}
+
+	if persisted.ConfigSignature != "" {
+		a.config = persisted.ConfigSignature
+		return
+	}
+
+	a.config = sig
+}
+
+func (a *analysisCoordinator) persistLocked() *persistedAnalysis {
+	if a == nil || a.store == nil {
+		return nil
+	}
+
+	snapshot := &persistedAnalysis{
+		Version:         analysisStoreVersion,
+		ConfigSignature: a.config,
+		Entries:         make(map[string]analysisEntry, len(a.entries)),
+	}
+
+	for id, entry := range a.entries {
+		if entry == nil {
+			continue
+		}
+		snapshot.Entries[strconv.Itoa(id)] = *entry
+	}
+
+	return snapshot
 }

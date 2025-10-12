@@ -55,7 +55,7 @@ func New() (*Server, error) {
 		router:    http.NewServeMux(),
 		templates: templates,
 		cfg:       cfg,
-		analysis:  newAnalysisCoordinator(256),
+		analysis:  newAnalysisCoordinator(256, *cfg),
 	}
 	if dir := templates.Source(); dir != "" {
 		log.Printf("httpserver: using templates from %s", dir)
@@ -211,8 +211,8 @@ func (s *Server) rebuildIntegrationsLocked() {
 	}
 
 	s.meta = analyze.NewService(tmdbClient, omdbClient, imdbClient)
-	if s.analysis != nil {
-		s.analysis.Reset()
+	if s.analysis != nil && s.cfg != nil {
+		s.analysis.UpdateConfig(*s.cfg)
 	}
 }
 

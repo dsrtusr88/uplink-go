@@ -1,0 +1,102 @@
+package httpserver
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/dsrtusr88/uplink-go/internal/config"
+)
+
+const (
+	analysisStoreVersion = 1
+	analysisStoreDir     = "config"
+	analysisStoreFile    = "analysis_cache.json"
+)
+
+type persistedAnalysis struct {
+	Version         int                      `json:"version"`
+	ConfigSignature string                   `json:"config_signature"`
+	Entries         map[string]analysisEntry `json:"entries"`
+}
+
+type analysisStore struct {
+	path string
+}
+
+func newAnalysisStore() *analysisStore {
+	dir := filepath.Join(".", analysisStoreDir)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		log.Printf("httpserver: create analysis cache dir: %v", err)
+		return nil
+	}
+	return &analysisStore{path: filepath.Join(dir, analysisStoreFile)}
+}
+
+func (s *analysisStore) Load() (*persistedAnalysis, error) {
+	if s == nil || s.path == "" {
+		return nil, nil
+	}
+
+	b, err := os.ReadFile(s.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read cache: %w", err)
+	}
+	if len(b) == 0 {
+		return &persistedAnalysis{}, nil
+	}
+
+	var persisted persistedAnalysis
+	if err := json.Unmarshal(b, &persisted); err != nil {
+		return nil, fmt.Errorf("decode cache: %w", err)
+	}
+	return &persisted, nil
+}
+
+func (s *analysisStore) Save(p *persistedAnalysis) error {
+	if s == nil || s.path == "" || p == nil {
+		return nil
+	}
+
+	p.Version = analysisStoreVersion
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		return fmt.Errorf("create cache dir: %w", err)
+	}
+
+	data, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode cache: %w", err)
+	}
+	if err := os.WriteFile(s.path, data, 0o644); err != nil {
+		return fmt.Errorf("write cache: %w", err)
+	}
+	return nil
+}
+
+func (s *analysisStore) Delete() error {
+	if s == nil || s.path == "" {
+		return nil
+	}
+	if err := os.Remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove cache: %w", err)
+	}
+	return nil
+}
+
+func configSignature(cfg config.Config) string {
+	parts := []string{
+		strings.TrimSpace(cfg.RadarrURL),
+		strings.TrimSpace(cfg.RadarrKey),
+		strings.TrimSpace(cfg.TMDBKey),
+		strings.TrimSpace(cfg.OMDBKey),
+		strings.TrimSpace(cfg.IMDbKey),
+	}
+	return strings.Join(parts, "|")
+}
