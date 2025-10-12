@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	defaultMoviesPerPage = 10
-	maxMoviesPerPage     = 200
+	defaultMoviesPerPage       = 10
+	maxMoviesPerPage           = 200
+	radarrMoviesRequestTimeout = 60 * time.Second
 )
 
 var errRadarrUnavailable = errors.New("radarr unavailable")
@@ -67,7 +68,7 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 			collection.Message = "Radarr is not configured yet. Update settings to connect."
 			return collection, errRadarrUnavailable
 		}
-		friendlyErr := friendlyRadarrError(err, 0)
+		friendlyErr := friendlyRadarrError(err, radarrMoviesRequestTimeout)
 		if friendlyErr == "" {
 			friendlyErr = err.Error()
 		}
