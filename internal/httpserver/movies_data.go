@@ -56,18 +56,26 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	analyzer := s.analyzer()
 	collection.MetadataConfigured = analyzer != nil
 
-	client := s.radarrClient()
-	if client == nil {
-		collection.Message = "Radarr is not configured yet. Update settings to connect."
-		return collection, errRadarrUnavailable
-	}
-
-	movies, err := client.Movies(ctx)
+	movies, stale, err := s.getRadarrMovies(ctx, false)
 	if err != nil {
-		collection.Message = "Failed to load movies from Radarr: " + err.Error()
-		return collection, fmt.Errorf("radarr movies: %w", err)
+		if errors.Is(err, errRadarrUnavailable) && len(movies) == 0 {
+			collection.Message = "Radarr is not configured yet. Update settings to connect."
+			return collection, errRadarrUnavailable
+		}
+		if len(movies) == 0 {
+			collection.Message = "Failed to load movies from Radarr: " + err.Error()
+			return collection, fmt.Errorf("radarr movies: %w", err)
+		}
+		if stale {
+			fallback := "Radarr request failed (" + err.Error() + "). Showing cached library data."
+			if collection.Message != "" {
+				collection.Message = collection.Message + " · " + fallback
+			} else {
+				collection.Message = fallback
+			}
+		}
 	}
-	collection.RadarrAvailable = true
+	collection.RadarrAvailable = err == nil
 	movies, hidden := filterRadarrMovies(movies, cfg)
 	filterMessage := ""
 	if hidden > 0 {

@@ -1,0 +1,96 @@
+package httpserver
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/dsrtusr88/uplink-go/internal/radarr"
+)
+
+const (
+	radarrMoviesCacheTTL      = 30 * time.Second
+	radarrMoviesRetryInterval = 5 * time.Second
+)
+
+func (s *Server) getRadarrMovies(ctx context.Context, force bool) ([]radarr.Movie, bool, error) {
+	if s == nil {
+		return nil, false, errors.New("server is nil")
+	}
+
+	now := time.Now()
+
+	s.moviesMu.Lock()
+	if !force {
+		if !s.moviesCacheFetched.IsZero() && now.Sub(s.moviesCacheFetched) <= radarrMoviesCacheTTL {
+			movies := cloneRadarrMovies(s.moviesCache)
+			err := s.moviesCacheErr
+			stale := err != nil
+			s.moviesMu.Unlock()
+			return movies, stale, err
+		}
+		if !s.moviesLastAttempt.IsZero() && now.Sub(s.moviesLastAttempt) < radarrMoviesRetryInterval && s.moviesCacheErr != nil {
+			movies := cloneRadarrMovies(s.moviesCache)
+			err := s.moviesCacheErr
+			s.moviesMu.Unlock()
+			return movies, len(movies) > 0, err
+		}
+	}
+
+	client := s.radarrClient()
+	if client == nil {
+		err := errRadarrUnavailable
+		s.moviesCacheErr = err
+		if !force && len(s.moviesCache) > 0 {
+			movies := cloneRadarrMovies(s.moviesCache)
+			s.moviesMu.Unlock()
+			return movies, true, err
+		}
+		s.moviesMu.Unlock()
+		return nil, false, err
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	s.moviesLastAttempt = now
+	s.moviesMu.Unlock()
+
+	movies, err := client.Movies(ctx)
+	fetchTime := time.Now()
+
+	s.moviesMu.Lock()
+	defer s.moviesMu.Unlock()
+
+	if err != nil {
+		s.moviesCacheErr = err
+		if len(s.moviesCache) > 0 {
+			return cloneRadarrMovies(s.moviesCache), true, err
+		}
+		return nil, false, err
+	}
+
+	cached := cloneRadarrMovies(movies)
+	s.moviesCache = cached
+	s.moviesCacheFetched = fetchTime
+	s.moviesCacheErr = nil
+
+	return cloneRadarrMovies(movies), false, nil
+}
+
+func cloneRadarrMovies(in []radarr.Movie) []radarr.Movie {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]radarr.Movie, len(in))
+	for i, movie := range in {
+		if len(movie.Genres) > 0 {
+			genres := make([]string, len(movie.Genres))
+			copy(genres, movie.Genres)
+			movie.Genres = genres
+		}
+		out[i] = movie
+	}
+	return out
+}

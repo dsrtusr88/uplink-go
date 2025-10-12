@@ -53,17 +53,15 @@ func (s *Server) queueLibraryWork(ctx context.Context, force bool) {
 		return
 	}
 
-	client := s.radarrClient()
-	if client == nil {
-		return
-	}
-
 	reqCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
-	movies, err := client.Movies(reqCtx)
+	movies, stale, err := s.getRadarrMovies(reqCtx, true)
 	cancel()
 	if err != nil {
-		log.Printf("httpserver: unable to sync library: %v", err)
-		return
+		if !stale {
+			log.Printf("httpserver: unable to sync library: %v", err)
+			return
+		}
+		log.Printf("httpserver: library sync using cached Radarr data due to error: %v", err)
 	}
 	if len(movies) == 0 {
 		return
