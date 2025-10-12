@@ -18,6 +18,7 @@ const (
 var errRadarrUnavailable = errors.New("radarr unavailable")
 
 type movieRow struct {
+	ID         int      `json:"id"`
 	Title      string   `json:"title"`
 	Year       int      `json:"year"`
 	TmdbID     int      `json:"tmdbId"`
@@ -99,6 +100,7 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 
 	for _, m := range movies {
 		row := movieRow{
+			ID:      m.ID,
 			Title:   m.Title,
 			Year:    m.Year,
 			TmdbID:  m.TmdbID,
@@ -288,5 +290,33 @@ func statusPriority(row movieRow) int {
 		return 2
 	default:
 		return 3
+	}
+}
+
+func filterMovieRows(rows []movieRow, statusFilter string) []movieRow {
+	if len(rows) == 0 || statusFilter == "" {
+		return rows
+	}
+	filtered := make([]movieRow, 0, len(rows))
+	for _, row := range rows {
+		if matchesStatusFilter(row, statusFilter) {
+			filtered = append(filtered, row)
+		}
+	}
+	return filtered
+}
+
+func matchesStatusFilter(row movieRow, statusFilter string) bool {
+	switch statusFilter {
+	case "queued":
+		return row.Pending
+	case "scheduled":
+		return row.Scheduled
+	case "adult":
+		return row.Adult
+	case "clean":
+		return !row.Pending && !row.Scheduled && !row.Adult
+	default:
+		return true
 	}
 }

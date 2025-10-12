@@ -156,6 +156,24 @@
         input[type="submit"]:hover, button:hover {
             filter: brightness(1.05);
         }
+        .button-secondary {
+            background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.12);
+            box-shadow: none;
+        }
+        .button-secondary:hover {
+            filter: none;
+            background: rgba(255,255,255,0.14);
+        }
+        .button-small {
+            padding: 8px 14px;
+            font-size: 0.85rem;
+        }
+        .button-group {
+            display: flex;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
         .muted {color: var(--muted); font-size: 0.9rem;}
         .pill-list {
             display: flex;

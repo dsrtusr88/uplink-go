@@ -1,5 +1,5 @@
 {{define "movies.content"}}
-<div class="card" id="movies-overview" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}">
+<div class="card" id="movies-overview" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-sync-paused="{{.SyncPaused}}">
     <h2>Library Overview</h2>
     <p class="muted" id="movies-status-message" {{if not .Message}}style="display:none;"{{end}}>{{.Message}}</p>
     <div id="movies-metadata-enabled" {{if not .MetadataConfigured}}style="display:none;"{{end}}>
@@ -8,12 +8,29 @@
             <div class="progress-bar"><span id="movies-progress-bar" style="width: {{printf "%.1f" .Progress.Percent}}%;"></span></div>
             <p class="muted" id="movies-progress-text">{{if gt .Progress.Total 0}}{{printf "%.1f" .Progress.Percent}}% complete · {{.Progress.Complete}} / {{.Progress.Total}} analyzed{{if gt .Progress.Pending 0}} · {{.Progress.Pending}} running{{end}}{{if gt .Progress.Scheduled 0}} · {{.Progress.Scheduled}} queued{{end}}{{if gt .QueueDepth 0}} · queue depth {{.QueueDepth}}{{end}}{{if .Progress.NextRetry}} · next retry {{.Progress.NextRetry}}{{end}}{{end}}</p>
         </div>
+        <p class="muted" id="movies-sync-status" {{if not .SyncPaused}}style="display:none;"{{end}}>Automatic library sync is paused.</p>
     </div>
     <p class="muted" id="movies-metadata-disabled" {{if .MetadataConfigured}}style="display:none;"{{end}}>Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
 </div>
 
-<div class="card" id="movies-table-card" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}">
+<div class="card" id="movies-table-card" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}" data-active-sort="{{.ActiveSort}}" data-status-filter="{{.StatusFilter}}" data-sync-paused="{{.SyncPaused}}">
     <h2>Indexed Movies</h2>
+    <div class="table-controls">
+        <div class="button-group">
+            <button type="button" id="movies-refresh-btn" class="button-secondary">Refresh library</button>
+            <button type="button" id="movies-toggle-sync" class="button-secondary">{{if .SyncPaused}}Resume auto-sync{{else}}Pause auto-sync{{end}}</button>
+        </div>
+        <form class="filter-form" id="movies-filter-form" onsubmit="return false;">
+            <label for="movies-status-filter">Status</label>
+            <select id="movies-status-filter" name="status">
+                <option value="" {{if not .StatusFilter}}selected{{end}}>All statuses</option>
+                <option value="queued" {{if eq .StatusFilter "queued"}}selected{{end}}>Queued</option>
+                <option value="scheduled" {{if eq .StatusFilter "scheduled"}}selected{{end}}>Scheduled</option>
+                <option value="adult" {{if eq .StatusFilter "adult"}}selected{{end}}>Adult</option>
+                <option value="clean" {{if eq .StatusFilter "clean"}}selected{{end}}>Clean</option>
+            </select>
+        </form>
+    </div>
     <div class="muted" id="movies-table-empty" {{if .Movies}}style="display:none;"{{end}}>No movies to display.</div>
     <div style="overflow-x:auto;" id="movies-table-wrapper" {{if not .Movies}}style="display:none;"{{end}}>
         <table>
@@ -25,6 +42,7 @@
                     <th>Source</th>
                     <th>Genres</th>
                     <th>Warnings</th>
+                    <th>Actions</th>
                 </tr>
             </thead>
             <tbody id="movies-table-body">
@@ -83,6 +101,9 @@
                         <span class="muted">None</span>
                         {{end}}
                     </td>
+                    <td>
+                        <button type="button" class="button-secondary button-small movie-update" data-movie-id="{{.ID}}">Update</button>
+                    </td>
                 </tr>
                 {{end}}
             </tbody>
@@ -135,6 +156,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const tableWrapper = document.getElementById('movies-table-wrapper');
     const tableBody = document.getElementById('movies-table-body');
     const emptyState = document.getElementById('movies-table-empty');
+    const refreshButton = document.getElementById('movies-refresh-btn');
+    const toggleSyncButton = document.getElementById('movies-toggle-sync');
+    const filterSelect = document.getElementById('movies-status-filter');
+    const syncStatusEl = document.getElementById('movies-sync-status');
 
     if (!tableBody) {
         return;
@@ -143,7 +168,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const defaultMessageClasses = statusMessageEl ? statusMessageEl.className : '';
     const refreshAttr = parseInt(overviewCard.dataset.refreshInterval || '5000', 10);
     const POLL_INTERVAL_MS = Number.isFinite(refreshAttr) && refreshAttr > 0 ? refreshAttr : 5000;
-    // Poll every 5 seconds to avoid overloading Radarr.
 
     const params = new URLSearchParams(window.location.search);
     let currentPage = parseInt(params.get('page') || tableCard.dataset.currentPage || '1', 10);
@@ -153,10 +177,29 @@ document.addEventListener('DOMContentLoaded', () => {
     const perPageRaw = parseInt(params.get('per_page') || params.get('pageSize') || tableCard.dataset.perPage || '10', 10);
     const perPage = Number.isFinite(perPageRaw) && perPageRaw > 0 ? perPageRaw : 10;
     let effectivePerPage = perPage;
+    let perPageParamName = params.has('pageSize') ? 'pageSize' : 'per_page';
 
     const statusURL = new URL('/api/movies/status', window.location.origin);
     statusURL.searchParams.set('page', currentPage.toString());
-    statusURL.searchParams.set('per_page', perPage.toString());
+    statusURL.searchParams.set(perPageParamName, perPage.toString());
+
+    let currentSort = (params.get('sort') || tableCard.dataset.activeSort || 'status').toLowerCase();
+    if (!['title', 'year', 'status'].includes(currentSort)) {
+        currentSort = 'status';
+    }
+    statusURL.searchParams.set('sort', currentSort);
+    let activeFilter = params.get('status') || tableCard.dataset.statusFilter || '';
+    if (activeFilter) {
+        statusURL.searchParams.set('status', activeFilter);
+    }
+
+    let syncPaused = overviewCard.dataset.syncPaused === 'true';
+    updateSyncControls(syncPaused);
+    if (filterSelect) {
+        filterSelect.value = activeFilter;
+    }
+    tableCard.dataset.statusFilter = activeFilter || '';
+    tableCard.dataset.activeSort = currentSort;
 
     function setMessage(message, isError) {
         if (!statusMessageEl) {
@@ -195,6 +238,20 @@ document.addEventListener('DOMContentLoaded', () => {
             parts.push(`next retry ${progress.nextRetry}`);
         }
         return parts.join(' · ');
+    }
+
+    function updateSyncControls(paused) {
+        syncPaused = Boolean(paused);
+        if (toggleSyncButton) {
+            toggleSyncButton.textContent = syncPaused ? 'Resume auto-sync' : 'Pause auto-sync';
+            toggleSyncButton.dataset.state = syncPaused ? 'paused' : 'running';
+            toggleSyncButton.disabled = false;
+        }
+        overviewCard.dataset.syncPaused = syncPaused ? 'true' : 'false';
+        tableCard.dataset.syncPaused = syncPaused ? 'true' : 'false';
+        if (syncStatusEl) {
+            syncStatusEl.style.display = syncPaused ? '' : 'none';
+        }
     }
 
     function createCell(tag = 'td') {
@@ -365,6 +422,26 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             tr.appendChild(warningsCell);
 
+            const actionCell = createCell();
+            const updateButton = document.createElement('button');
+            updateButton.type = 'button';
+            updateButton.className = 'button-secondary button-small movie-update';
+            const movieId = typeof row.id === 'number' ? row.id : 0;
+            updateButton.dataset.movieId = movieId > 0 ? movieId.toString() : '';
+            if (row.pending) {
+                updateButton.disabled = true;
+                updateButton.textContent = 'Queued…';
+            } else if (row.scheduled) {
+                updateButton.textContent = 'Retry';
+            } else {
+                updateButton.textContent = 'Update';
+            }
+            if (!movieId) {
+                updateButton.disabled = true;
+            }
+            actionCell.appendChild(updateButton);
+            tr.appendChild(actionCell);
+
             tableBody.appendChild(tr);
         });
     }
@@ -372,6 +449,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderStatus(data) {
         const isError = Boolean(data.error);
         setMessage(data.error || data.message || '', isError);
+
+        updateSyncControls(Boolean(data.syncPaused));
 
         if (metadataEnabledEl) {
             metadataEnabledEl.style.display = data.metadataConfigured ? '' : 'none';
@@ -409,24 +488,52 @@ document.addEventListener('DOMContentLoaded', () => {
 
         renderTable(data.movies || []);
 
+        if (typeof data.activeSort === 'string' && data.activeSort) {
+            const normalizedSort = data.activeSort.toLowerCase();
+            if (['title', 'year', 'status'].includes(normalizedSort)) {
+                currentSort = normalizedSort;
+            }
+        }
+        statusURL.searchParams.set('sort', currentSort);
+        tableCard.dataset.activeSort = currentSort;
+
+        if (typeof data.statusFilter === 'string') {
+            activeFilter = data.statusFilter;
+        }
+        if (filterSelect) {
+            filterSelect.value = activeFilter || '';
+        }
+        if (activeFilter) {
+            statusURL.searchParams.set('status', activeFilter);
+        } else {
+            statusURL.searchParams.delete('status');
+        }
+        tableCard.dataset.statusFilter = activeFilter || '';
+
         const nextPage = data.page ?? currentPage;
         const nextPerPage = data.perPage ?? perPage;
 
-        if (tableCard) {
-            tableCard.dataset.total = (data.total ?? 0).toString();
-            tableCard.dataset.totalPages = (data.totalPages ?? 0).toString();
-            tableCard.dataset.currentPage = nextPage.toString();
-            tableCard.dataset.perPage = nextPerPage.toString();
+        if (typeof data.perPageParam === 'string' && data.perPageParam) {
+            perPageParamName = data.perPageParam;
         }
+
+        tableCard.dataset.total = (data.total ?? 0).toString();
+        tableCard.dataset.totalPages = (data.totalPages ?? 0).toString();
+        tableCard.dataset.currentPage = nextPage.toString();
+        tableCard.dataset.perPage = nextPerPage.toString();
 
         if (nextPage !== currentPage) {
             currentPage = nextPage;
-            statusURL.searchParams.set('page', currentPage.toString());
         }
+        statusURL.searchParams.set('page', currentPage.toString());
 
         if (nextPerPage !== effectivePerPage) {
             effectivePerPage = nextPerPage;
-            statusURL.searchParams.set('per_page', effectivePerPage.toString());
+        }
+        statusURL.searchParams.delete('per_page');
+        statusURL.searchParams.delete('pageSize');
+        if (perPageParamName) {
+            statusURL.searchParams.set(perPageParamName, effectivePerPage.toString());
         }
     }
 
@@ -440,20 +547,183 @@ document.addEventListener('DOMContentLoaded', () => {
     async function fetchStatus() {
         try {
             const response = await fetch(statusURL.toString(), { headers: { 'Accept': 'application/json' } });
-            const payload = await response.json();
+            let payload = {};
+            try {
+                payload = await response.json();
+            } catch (err) {
+                payload = {};
+            }
             if (!response.ok) {
                 handleError(payload.error || 'Failed to load movie status');
-                return;
+                return null;
             }
             renderStatus(payload);
+            return payload;
         } catch (err) {
-            console.error('movies status poll failed', err);
+            console.error('movies status refresh failed', err);
             handleError('Unable to refresh Radarr status.');
+            return null;
         }
     }
 
-    fetchStatus();
-    window.setInterval(fetchStatus, POLL_INTERVAL_MS);
+    if (refreshButton) {
+        const defaultLabel = refreshButton.textContent;
+        refreshButton.addEventListener('click', async () => {
+            refreshButton.disabled = true;
+            refreshButton.textContent = 'Refreshing…';
+            try {
+                const response = await fetch('/api/movies/sync', { method: 'POST', headers: { 'Accept': 'application/json' } });
+                let payload = {};
+                try {
+                    payload = await response.json();
+                } catch (err) {
+                    payload = {};
+                }
+                if (!response.ok) {
+                    handleError(payload.error || 'Failed to queue library refresh.');
+                } else {
+                    setMessage('Library refresh queued.', false);
+                }
+            } catch (err) {
+                console.error('library refresh failed', err);
+                handleError('Failed to queue library refresh.');
+            } finally {
+                refreshButton.disabled = false;
+                refreshButton.textContent = defaultLabel;
+            }
+        });
+    }
+
+    if (toggleSyncButton) {
+        toggleSyncButton.addEventListener('click', async () => {
+            const targetPaused = !syncPaused;
+            toggleSyncButton.disabled = true;
+            const endpoint = targetPaused ? '/api/movies/sync/pause' : '/api/movies/sync/resume';
+            try {
+                const response = await fetch(endpoint, { method: 'POST', headers: { 'Accept': 'application/json' } });
+                let payload = {};
+                try {
+                    payload = await response.json();
+                } catch (err) {
+                    payload = {};
+                }
+                if (!response.ok) {
+                    handleError(payload.error || 'Failed to update sync state.');
+                    toggleSyncButton.disabled = false;
+                    return;
+                }
+                updateSyncControls(targetPaused);
+                setMessage(targetPaused ? 'Automatic library sync paused.' : 'Automatic library sync resumed.', false);
+            } catch (err) {
+                console.error('toggle sync failed', err);
+                handleError('Failed to update sync state.');
+                toggleSyncButton.disabled = false;
+                return;
+            }
+        });
+    }
+
+    if (filterSelect) {
+        filterSelect.addEventListener('change', () => {
+            activeFilter = filterSelect.value || '';
+            const newParams = new URLSearchParams(window.location.search);
+            if (activeFilter) {
+                newParams.set('status', activeFilter);
+                statusURL.searchParams.set('status', activeFilter);
+            } else {
+                newParams.delete('status');
+                statusURL.searchParams.delete('status');
+            }
+            currentPage = 1;
+            newParams.set('page', '1');
+            statusURL.searchParams.set('page', '1');
+            tableCard.dataset.statusFilter = activeFilter;
+            const newQuery = newParams.toString();
+            const nextURL = `${window.location.pathname}${newQuery ? `?${newQuery}` : ''}`;
+            window.history.replaceState(null, '', nextURL);
+            fetchStatus();
+        });
+    }
+
+    tableBody.addEventListener('click', async (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLButtonElement)) {
+            return;
+        }
+        if (!target.classList.contains('movie-update')) {
+            return;
+        }
+        const movieId = parseInt(target.dataset.movieId || '', 10);
+        if (!Number.isFinite(movieId) || movieId <= 0) {
+            return;
+        }
+        const originalText = target.textContent;
+        target.disabled = true;
+        target.textContent = 'Queuing…';
+        try {
+            const response = await fetch(`/api/movies/analyze?id=${movieId}`, { method: 'POST', headers: { 'Accept': 'application/json' } });
+            let payload = {};
+            try {
+                payload = await response.json();
+            } catch (err) {
+                payload = {};
+            }
+            if (!response.ok) {
+                handleError(payload.error || 'Failed to queue metadata update.');
+                target.disabled = false;
+                target.textContent = originalText;
+                return;
+            }
+            setMessage('Metadata update queued.', false);
+            await fetchStatus();
+        } catch (err) {
+            console.error('movie update failed', err);
+            handleError('Failed to queue metadata update.');
+            target.disabled = false;
+            target.textContent = originalText;
+        }
+    });
+
+    let eventSource = null;
+    let retryTimer = null;
+
+    function connectStream() {
+        if (!window.EventSource) {
+            window.setInterval(fetchStatus, POLL_INTERVAL_MS);
+            return;
+        }
+        if (eventSource) {
+            eventSource.close();
+        }
+        const streamURL = new URL('/api/movies/stream', window.location.origin);
+        eventSource = new EventSource(streamURL.toString());
+        eventSource.onopen = () => {
+            if (retryTimer) {
+                window.clearTimeout(retryTimer);
+                retryTimer = null;
+            }
+        };
+        eventSource.addEventListener('refresh', () => {
+            fetchStatus();
+        });
+        eventSource.onerror = () => {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+            if (!retryTimer) {
+                retryTimer = window.setTimeout(() => {
+                    retryTimer = null;
+                    connectStream();
+                }, 5000);
+            }
+        };
+    }
+
+    fetchStatus().finally(() => {
+        connectStream();
+    });
 });
 </script>
+
 {{end}}

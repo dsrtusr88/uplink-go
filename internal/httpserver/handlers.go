@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -59,6 +60,8 @@ type moviesPageData struct {
 	PerPageParam       string
 	ActiveSort         string
 	SortLinks          map[string]string
+	StatusFilter       string
+	SyncPaused         bool
 }
 
 type moviesStatusResponse struct {
@@ -83,6 +86,8 @@ type moviesStatusResponse struct {
 	PerPageParam       string            `json:"perPageParam"`
 	ActiveSort         string            `json:"activeSort"`
 	SortLinks          map[string]string `json:"sortLinks"`
+	StatusFilter       string            `json:"statusFilter"`
+	SyncPaused         bool              `json:"syncPaused"`
 }
 
 type queryParam struct {
@@ -139,6 +144,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	pageNum := parsePositiveInt(q.Get("page"), 1)
 	sortKey := normalizeSortKey(q.Get("sort"))
+	statusFilter := normalizeStatusFilter(q.Get("status"))
 	perPageParam := "per_page"
 	perPageRaw := q.Get("per_page")
 	if perPageRaw == "" {
@@ -153,7 +159,8 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	collection, err := s.collectMovies(ctx)
-	sortedRows := sortMovieRows(collection.Rows, sortKey)
+	filteredRows := filterMovieRows(collection.Rows, statusFilter)
+	sortedRows := sortMovieRows(filteredRows, sortKey)
 	rows, currentPage, totalPages := paginateMovies(sortedRows, pageNum, perPage)
 	total := len(sortedRows)
 	rangeStart, rangeEnd := paginationRange(currentPage, perPage, len(rows), total)
@@ -205,6 +212,8 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		PerPageParam:       perPageParam,
 		ActiveSort:         sortKey,
 		SortLinks:          sortLinks,
+		StatusFilter:       statusFilter,
+		SyncPaused:         s.isLibrarySyncPaused(),
 	}
 
 	if statusCode != http.StatusOK {
@@ -222,6 +231,7 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	pageNum := parsePositiveInt(q.Get("page"), 1)
 	sortKey := normalizeSortKey(q.Get("sort"))
+	statusFilter := normalizeStatusFilter(q.Get("status"))
 	perPageParam := "per_page"
 	perPageRaw := q.Get("per_page")
 	if perPageRaw == "" {
@@ -236,7 +246,8 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	collection, err := s.collectMovies(ctx)
-	sortedRows := sortMovieRows(collection.Rows, sortKey)
+	filteredRows := filterMovieRows(collection.Rows, statusFilter)
+	sortedRows := sortMovieRows(filteredRows, sortKey)
 	rows, currentPage, totalPages := paginateMovies(sortedRows, pageNum, perPage)
 	total := len(sortedRows)
 	rangeStart, rangeEnd := paginationRange(currentPage, perPage, len(rows), total)
@@ -287,6 +298,8 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 		PerPageParam:       perPageParam,
 		ActiveSort:         sortKey,
 		SortLinks:          buildSortLinks(q, perPageParam, perPage),
+		StatusFilter:       statusFilter,
+		SyncPaused:         s.isLibrarySyncPaused(),
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -295,6 +308,120 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 	if encodeErr != nil {
 		http.Error(w, encodeErr.Error(), http.StatusInternalServerError)
 	}
+}
+
+func (s *Server) handleMoviesStream(w http.ResponseWriter, r *http.Request) {
+	if s.analysis == nil {
+		http.Error(w, "analysis unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	updates := s.analysis.Subscribe()
+	defer s.analysis.Unsubscribe(updates)
+
+	ctx := r.Context()
+	keepAlive := time.NewTicker(25 * time.Second)
+	defer keepAlive.Stop()
+
+	_, _ = fmt.Fprintf(w, ": connected\n\n")
+	_, _ = fmt.Fprintf(w, "event: refresh\ndata: {}\n\n")
+	flusher.Flush()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-updates:
+			_, _ = fmt.Fprintf(w, "event: refresh\ndata: {}\n\n")
+			flusher.Flush()
+		case <-keepAlive.C:
+			_, _ = fmt.Fprintf(w, ": ping\n\n")
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleMoviesSyncTrigger(w http.ResponseWriter, r *http.Request) {
+	go s.queueLibraryWork(context.Background(), true)
+	if s.analysis != nil {
+		s.analysis.Notify()
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "queued"})
+}
+
+func (s *Server) handleMoviesSyncPause(w http.ResponseWriter, r *http.Request) {
+	s.setLibrarySyncPaused(true)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"paused": true})
+}
+
+func (s *Server) handleMoviesSyncResume(w http.ResponseWriter, r *http.Request) {
+	s.setLibrarySyncPaused(false)
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"paused": false})
+}
+
+func (s *Server) handleMovieAnalyze(w http.ResponseWriter, r *http.Request) {
+	if s.analysis == nil {
+		http.Error(w, "analysis unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if s.analyzer() == nil {
+		http.Error(w, "metadata analysis is disabled", http.StatusConflict)
+		return
+	}
+
+	id := parsePositiveInt(r.URL.Query().Get("id"), 0)
+	if id <= 0 {
+		http.Error(w, "movie id is required", http.StatusBadRequest)
+		return
+	}
+
+	client := s.radarrClient()
+	if client == nil {
+		http.Error(w, "radarr is not configured", http.StatusServiceUnavailable)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+
+	movie, err := client.Movie(ctx, id)
+	if err != nil {
+		http.Error(w, "failed to load movie from radarr", http.StatusBadGateway)
+		return
+	}
+
+	entry := s.analysis.ForceEnqueue(movie.ID, toAnalyzeMovie(*movie))
+	if s.analysis != nil {
+		s.analysis.Notify()
+	}
+
+	queued := entry.Pending
+	scheduled := !queued && !entry.Complete && !entry.RetryAt.IsZero()
+	resp := map[string]any{
+		"id":        movie.ID,
+		"queued":    queued,
+		"scheduled": scheduled,
+		"attempts":  entry.Attempts,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func paginationRange(page, perPage, pageCount, total int) (int, int) {
@@ -325,6 +452,16 @@ func normalizeSortKey(raw string) string {
 		return key
 	default:
 		return "status"
+	}
+}
+
+func normalizeStatusFilter(raw string) string {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	switch key {
+	case "queued", "scheduled", "adult", "clean":
+		return key
+	default:
+		return ""
 	}
 }
 

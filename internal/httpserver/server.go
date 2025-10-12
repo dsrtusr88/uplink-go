@@ -41,6 +41,8 @@ type Server struct {
 	syncCtx    context.Context
 	syncCancel context.CancelFunc
 	syncWG     sync.WaitGroup
+	syncMu     sync.RWMutex
+	syncPaused bool
 }
 
 // New constructs the HTTP server, loading configuration, templates, and routes.
@@ -125,6 +127,18 @@ func (s *Server) registerRoutes() {
 	s.router.Handle("/", methodHandler(http.MethodGet, s.handleDashboard))
 	s.router.Handle("/movies", methodHandler(http.MethodGet, s.handleMovies))
 	s.router.Handle("/api/movies/status", methodHandler(http.MethodGet, s.handleMoviesStatus))
+	s.router.Handle("/api/movies/stream", methodHandler(http.MethodGet, s.handleMoviesStream))
+	s.router.Handle("/api/movies/sync", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			s.handleMoviesSyncTrigger(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+	}))
+	s.router.Handle("/api/movies/sync/pause", methodHandler(http.MethodPost, s.handleMoviesSyncPause))
+	s.router.Handle("/api/movies/sync/resume", methodHandler(http.MethodPost, s.handleMoviesSyncResume))
+	s.router.Handle("/api/movies/analyze", methodHandler(http.MethodPost, s.handleMovieAnalyze))
 	s.router.Handle("/healthz", methodHandler(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -161,6 +175,23 @@ func (s *Server) analyzer() *analyze.Service {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.meta
+}
+
+func (s *Server) isLibrarySyncPaused() bool {
+	s.syncMu.RLock()
+	defer s.syncMu.RUnlock()
+	return s.syncPaused
+}
+
+func (s *Server) setLibrarySyncPaused(paused bool) bool {
+	s.syncMu.Lock()
+	changed := s.syncPaused != paused
+	s.syncPaused = paused
+	s.syncMu.Unlock()
+	if changed && s.analysis != nil {
+		s.analysis.Notify()
+	}
+	return changed
 }
 
 func (s *Server) configCopy() config.Config {
