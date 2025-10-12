@@ -93,6 +93,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		Progress           progressState
 		QueueDepth         int
 		RadarrBaseURL      string
+		HiddenCount        int
 	}
 
 	d := data{Title: "Library"}
@@ -123,8 +124,19 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configCopy()
 	d.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
 
-	ids := make([]int, 0, len(movies))
-	for _, m := range movies {
+	filteredMovies, hiddenCount := filterRadarrMovies(movies, cfg)
+	d.HiddenCount = hiddenCount
+
+	if len(filteredMovies) == 0 && d.Message == "" {
+		if len(movies) == 0 {
+			d.Message = "Radarr returned an empty library."
+		} else if hiddenCount > 0 {
+			d.Message = "No movies match the current filters."
+		}
+	}
+
+	ids := make([]int, 0, len(filteredMovies))
+	for _, m := range filteredMovies {
 		ids = append(ids, m.ID)
 	}
 
@@ -138,7 +150,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	queuedThisRequest := 0
 	const maxImmediateQueue = 8
 
-	for _, m := range movies {
+	for _, m := range filteredMovies {
 		row := movieRow{
 			Title:   m.Title,
 			Year:    m.Year,
@@ -210,7 +222,7 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d.Progress = progressState{
-		Total:     len(movies),
+		Total:     len(filteredMovies),
 		Complete:  completeCount,
 		Pending:   pendingCount,
 		Scheduled: scheduledCount,
@@ -234,7 +246,9 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	})
 
 	if len(d.Movies) == 0 {
-		d.Message = "Radarr returned an empty library."
+		if d.Message == "" {
+			d.Message = "Radarr returned an empty library."
+		}
 	} else if d.AdultCount == 0 && analyzer != nil && completeCount == len(d.Movies) {
 		d.Message = "No adult content detected in your library."
 	}
@@ -259,20 +273,28 @@ func buildAnalyzeMovie(m radarr.Movie) analyze.Movie {
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configCopy()
 	d := struct {
-		Title     string
-		RadarrURL string
-		RadarrKey string
-		TMDBKey   string
-		OMDBKey   string
-		IMDbKey   string
-		Flash     *flash
+		Title              string
+		RadarrURL          string
+		RadarrKey          string
+		TMDBKey            string
+		OMDBKey            string
+		IMDbKey            string
+		IncludeMonitored   bool
+		IncludeUnmonitored bool
+		IncludeMissing     bool
+		IncludeExisting    bool
+		Flash              *flash
 	}{
-		Title:     "Settings",
-		RadarrURL: cfg.RadarrURL,
-		RadarrKey: cfg.RadarrKey,
-		TMDBKey:   cfg.TMDBKey,
-		OMDBKey:   cfg.OMDBKey,
-		IMDbKey:   cfg.IMDbKey,
+		Title:              "Settings",
+		RadarrURL:          cfg.RadarrURL,
+		RadarrKey:          cfg.RadarrKey,
+		TMDBKey:            cfg.TMDBKey,
+		OMDBKey:            cfg.OMDBKey,
+		IMDbKey:            cfg.IMDbKey,
+		IncludeMonitored:   cfg.IncludeMonitored,
+		IncludeUnmonitored: cfg.IncludeUnmonitored,
+		IncludeMissing:     cfg.IncludeMissing,
+		IncludeExisting:    cfg.IncludeExisting,
 	}
 
 	if err := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d}); err != nil {
@@ -292,6 +314,10 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	tmdbKey := strings.TrimSpace(r.FormValue("tmdb_apikey"))
 	omdbKey := strings.TrimSpace(r.FormValue("omdb_apikey"))
 	imdbKey := strings.TrimSpace(r.FormValue("imdb_apikey"))
+	includeMonitored := r.FormValue("include_monitored") != ""
+	includeUnmonitored := r.FormValue("include_unmonitored") != ""
+	includeMissing := r.FormValue("include_missing") != ""
+	includeExisting := r.FormValue("include_existing") != ""
 
 	if err := s.updateConfig(func(cfg *config.Config) {
 		cfg.RadarrURL = radarrURL
@@ -299,6 +325,10 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		cfg.TMDBKey = tmdbKey
 		cfg.OMDBKey = omdbKey
 		cfg.IMDbKey = imdbKey
+		cfg.IncludeMonitored = includeMonitored
+		cfg.IncludeUnmonitored = includeUnmonitored
+		cfg.IncludeMissing = includeMissing
+		cfg.IncludeExisting = includeExisting
 	}); err != nil {
 		http.Error(w, "failed to save config: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -315,20 +345,28 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := struct {
-		Title     string
-		RadarrURL string
-		RadarrKey string
-		TMDBKey   string
-		OMDBKey   string
-		IMDbKey   string
-		Flash     *flash
+		Title              string
+		RadarrURL          string
+		RadarrKey          string
+		TMDBKey            string
+		OMDBKey            string
+		IMDbKey            string
+		IncludeMonitored   bool
+		IncludeUnmonitored bool
+		IncludeMissing     bool
+		IncludeExisting    bool
+		Flash              *flash
 	}{
-		Title:     "Settings",
-		RadarrURL: radarrURL,
-		RadarrKey: radarrKey,
-		TMDBKey:   tmdbKey,
-		OMDBKey:   omdbKey,
-		IMDbKey:   imdbKey,
+		Title:              "Settings",
+		RadarrURL:          radarrURL,
+		RadarrKey:          radarrKey,
+		TMDBKey:            tmdbKey,
+		OMDBKey:            omdbKey,
+		IMDbKey:            imdbKey,
+		IncludeMonitored:   includeMonitored,
+		IncludeUnmonitored: includeUnmonitored,
+		IncludeMissing:     includeMissing,
+		IncludeExisting:    includeExisting,
 		Flash: &flash{
 			Kind:    flashType,
 			Message: "Settings saved. " + msg,

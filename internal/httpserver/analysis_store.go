@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/dsrtusr88/uplink-go/internal/config"
@@ -96,6 +97,10 @@ func configSignature(cfg config.Config) string {
 		strings.TrimSpace(cfg.TMDBKey),
 		strings.TrimSpace(cfg.OMDBKey),
 		strings.TrimSpace(cfg.IMDbKey),
+		strconv.FormatBool(cfg.IncludeMonitored),
+		strconv.FormatBool(cfg.IncludeUnmonitored),
+		strconv.FormatBool(cfg.IncludeMissing),
+		strconv.FormatBool(cfg.IncludeExisting),
 	}
 	return strings.Join(parts, "|")
 }

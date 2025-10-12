@@ -54,13 +54,14 @@ type SystemStatus struct {
 
 // Movie contains the subset of Radarr movie fields used by the app.
 type Movie struct {
-	ID      int      `json:"id"`
-	Title   string   `json:"title"`
-	Year    int      `json:"year"`
-	TmdbID  int      `json:"tmdbId"`
-	ImdbID  string   `json:"imdbId"`
-	Genres  []string `json:"genres"`
-	HasFile bool     `json:"hasFile"`
+	ID        int      `json:"id"`
+	Title     string   `json:"title"`
+	Year      int      `json:"year"`
+	TmdbID    int      `json:"tmdbId"`
+	ImdbID    string   `json:"imdbId"`
+	Genres    []string `json:"genres"`
+	HasFile   bool     `json:"hasFile"`
+	Monitored bool     `json:"monitored"`
 }
 
 // buildURL appends a resource path and adds the apikey query param.

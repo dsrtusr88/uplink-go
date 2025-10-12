@@ -4,6 +4,9 @@
     {{if .Message}}
     <p class="muted">{{.Message}}</p>
     {{end}}
+    {{if gt .HiddenCount 0}}
+    <p class="muted">Filters currently hide {{.HiddenCount}} title{{if ne .HiddenCount 1}}s{{end}} from this view.</p>
+    {{end}}
     {{if .MetadataConfigured}}
     <p class="muted">Adult titles flagged: {{.AdultCount}}</p>
     {{if gt .Progress.Total 0}}
