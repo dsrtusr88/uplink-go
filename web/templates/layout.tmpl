@@ -179,20 +179,50 @@
         .warnings .muted {
             color: var(--muted);
         }
-        .pagination-bar {
+        .table-controls {
             display: flex;
-            justify-content: space-between;
             align-items: center;
+            justify-content: space-between;
+            margin-bottom: 16px;
+            gap: 16px;
             flex-wrap: wrap;
-            gap: 12px;
-            margin-top: 18px;
         }
-        .pagination-actions {
+        .filter-form {
             display: flex;
+            align-items: center;
             gap: 12px;
         }
-        .pagination-actions form {
+        .filter-form label {
             margin: 0;
+            font-size: 0.8rem;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+        }
+        .filter-form select {
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            color: var(--text);
+            padding: 8px 12px;
+            border-radius: 10px;
+            font-size: 0.85rem;
+        }
+        th.sortable {
+            cursor: pointer;
+        }
+        th.sortable a {
+            color: inherit;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+        th.sortable.active,
+        th.sortable.active a {
+            color: var(--text);
+        }
+        .sort-indicator {
+            font-size: 0.75rem;
+            color: var(--accent);
         }
         .status-grid {
             display: grid;

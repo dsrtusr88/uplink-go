@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,21 +84,13 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		LastCheck  string
 		RadarrLink string
 	}
-	type pagination struct {
-		Total      int
-		Limit      int
-		Offset     int
-		Page       int
-		PageSize   int
-		TotalPages int
-		HasMore    bool
-		HasPrev    bool
-		StartIndex int
-		EndIndex   int
-		PrevPage   int
-		NextPage   int
-		PrevOffset int
-		NextOffset int
+	type filterOption struct {
+		Value string
+		Label string
+	}
+	type formValue struct {
+		Name  string
+		Value string
 	}
 	type data struct {
 		Title              string
@@ -109,46 +102,89 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		Progress           progressState
 		QueueDepth         int
 		RadarrBaseURL      string
-		Total              int
-		HasMore            bool
-		Pagination         pagination
-		PreservedQuery     map[string][]string
+		StatusOptions      []filterOption
+		ActiveStatus       string
+		ActiveSort         string
+		HiddenParams       []formValue
+		SortLinks          map[string]string
 	}
 
 	d := data{Title: "Library"}
 
-	const defaultPageSize = 10
-
-	query := r.URL.Query()
-	limit := parsePositiveInt(query.Get("limit"))
-	pageSize := parsePositiveInt(query.Get("pageSize"))
-	pageParam := parsePositiveInt(query.Get("page"))
-	offset := parseNonNegativeInt(query.Get("offset"))
-
-	if pageParam > 0 {
-		if pageSize > 0 {
-			limit = pageSize
-		} else if limit <= 0 {
-			limit = defaultPageSize
+	cloneValues := func(values url.Values) url.Values {
+		dup := make(url.Values, len(values))
+		for k, vs := range values {
+			dup[k] = append([]string(nil), vs...)
 		}
-		offset = (pageParam - 1) * limit
+		return dup
 	}
 
-	if limit <= 0 {
-		if pageSize > 0 {
-			limit = pageSize
-		} else {
-			limit = defaultPageSize
+	buildURL := func(values url.Values) string {
+		encoded := values.Encode()
+		if encoded == "" {
+			return r.URL.Path
+		}
+		return r.URL.Path + "?" + encoded
+	}
+
+	normalizeStatus := func(value string) string {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "", "all":
+			return ""
+		case "pending", "scheduled", "adult", "clean":
+			return strings.ToLower(strings.TrimSpace(value))
+		default:
+			return ""
 		}
 	}
 
-	preserved := make(map[string][]string)
-	for key, values := range query {
-		switch strings.ToLower(key) {
-		case "limit", "offset", "page", "pagesize":
+	normalizeSort := func(value string) string {
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "title", "year", "status":
+			return strings.ToLower(strings.TrimSpace(value))
+		default:
+			return "status"
+		}
+	}
+
+	rawQuery := r.URL.Query()
+	statusFilter := normalizeStatus(rawQuery.Get("status"))
+	sortKey := normalizeSort(rawQuery.Get("sort"))
+
+	sanitizedQuery := cloneValues(rawQuery)
+	if statusFilter == "" {
+		sanitizedQuery.Del("status")
+	} else {
+		sanitizedQuery.Set("status", statusFilter)
+	}
+	sanitizedQuery.Set("sort", sortKey)
+
+	d.ActiveStatus = statusFilter
+	d.ActiveSort = sortKey
+
+	d.HiddenParams = append(d.HiddenParams, formValue{Name: "sort", Value: sortKey})
+	for key, values := range sanitizedQuery {
+		if key == "status" || key == "sort" {
 			continue
 		}
-		preserved[key] = append([]string(nil), values...)
+		for _, v := range values {
+			d.HiddenParams = append(d.HiddenParams, formValue{Name: key, Value: v})
+		}
+	}
+
+	d.SortLinks = make(map[string]string, 3)
+	for _, key := range []string{"status", "title", "year"} {
+		values := cloneValues(sanitizedQuery)
+		values.Set("sort", key)
+		d.SortLinks[key] = buildURL(values)
+	}
+
+	d.StatusOptions = []filterOption{
+		{Value: "", Label: "All"},
+		{Value: "pending", Label: "Pending"},
+		{Value: "scheduled", Label: "Scheduled"},
+		{Value: "adult", Label: "Adult"},
+		{Value: "clean", Label: "Clean"},
 	}
 
 	client := s.radarrClient()
@@ -279,148 +315,88 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 	d.QueueDepth = s.analysis.QueueDepth()
 
-	sort.Slice(allRows, func(i, j int) bool {
-		if allRows[i].Adult != allRows[j].Adult {
-			return allRows[i].Adult
+	originalCount := len(d.Movies)
+
+	matchesStatus := func(row movieRow, filter string) bool {
+		switch filter {
+		case "pending":
+			return row.Pending
+		case "scheduled":
+			return row.Scheduled
+		case "adult":
+			return row.Adult
+		case "clean":
+			return !row.Pending && !row.Scheduled && !row.Adult
+		default:
+			return true
 		}
-		if allRows[i].Pending != allRows[j].Pending {
-			return allRows[i].Pending
+	}
+
+	if statusFilter != "" {
+		filtered := d.Movies[:0]
+		for _, row := range d.Movies {
+			if matchesStatus(row, statusFilter) {
+				filtered = append(filtered, row)
+			}
 		}
-		return allRows[i].Title < allRows[j].Title
+		d.Movies = filtered
+	}
+
+	statusRank := func(row movieRow) int {
+		switch {
+		case row.Adult:
+			return 0
+		case row.Pending:
+			return 1
+		case row.Scheduled:
+			return 2
+		default:
+			return 3
+		}
+	}
+
+	sort.SliceStable(d.Movies, func(i, j int) bool {
+		switch sortKey {
+		case "title":
+			if d.Movies[i].Title == d.Movies[j].Title {
+				return d.Movies[i].Year < d.Movies[j].Year
+			}
+			return d.Movies[i].Title < d.Movies[j].Title
+		case "year":
+			if d.Movies[i].Year == d.Movies[j].Year {
+				return d.Movies[i].Title < d.Movies[j].Title
+			}
+			if d.Movies[i].Year == 0 {
+				return false
+			}
+			if d.Movies[j].Year == 0 {
+				return true
+			}
+			return d.Movies[i].Year < d.Movies[j].Year
+		default:
+			rankI := statusRank(d.Movies[i])
+			rankJ := statusRank(d.Movies[j])
+			if rankI != rankJ {
+				return rankI < rankJ
+			}
+			return d.Movies[i].Title < d.Movies[j].Title
+		}
 	})
 
-	if offset < 0 {
-		offset = 0
-	}
-	if offset > total {
-		offset = total
-	}
-
-	end := offset + limit
-	if end > total {
-		end = total
-	}
-
-	pageSizeOut := limit
-	if pageSizeOut <= 0 {
-		pageSizeOut = defaultPageSize
-	}
-
-	d.Movies = append([]movieRow(nil), allRows[offset:end]...)
-
-	currentPage := pageParam
-	if currentPage <= 0 && pageSizeOut > 0 {
-		currentPage = 1
-		if pageSizeOut > 0 {
-			currentPage = (offset / pageSizeOut) + 1
-		}
-	}
-
-	d.Total = total
-	d.HasMore = end < total
-	d.PreservedQuery = preserved
-
-	pag := pagination{
-		Total:      total,
-		Limit:      limit,
-		Offset:     offset,
-		Page:       currentPage,
-		PageSize:   pageSizeOut,
-		HasMore:    d.HasMore,
-		HasPrev:    offset > 0,
-		StartIndex: 0,
-		EndIndex:   0,
-		PrevPage:   0,
-		NextPage:   0,
-		PrevOffset: 0,
-		NextOffset: 0,
-	}
-
-	if total > 0 {
-		if len(d.Movies) > 0 {
-			pag.StartIndex = offset + 1
-			if end > 0 {
-				pag.EndIndex = end
-			}
-		} else {
-			pag.StartIndex = total
-			pag.EndIndex = total
-		}
-	}
-	if pag.HasPrev {
-		pag.PrevOffset = offset - pageSizeOut
-		if pag.PrevOffset < 0 {
-			pag.PrevOffset = 0
-		}
-		if pageSizeOut > 0 {
-			pag.PrevPage = currentPage - 1
-			if pag.PrevPage < 1 {
-				pag.PrevPage = 1
-			}
-		}
-	}
-	if pag.HasMore {
-		pag.NextOffset = offset + pageSizeOut
-		if pageSizeOut > 0 {
-			pag.NextPage = currentPage + 1
-		}
-	}
-
-	if pageSizeOut > 0 && total > 0 {
-		pag.TotalPages = ((total - 1) / pageSizeOut) + 1
-	}
-
-	d.Pagination = pag
-
-	if len(allRows) == 0 {
+	switch {
+	case originalCount == 0:
 		d.Message = "Radarr returned an empty library."
-	} else if d.AdultCount == 0 && analyzer != nil && completeCount == total {
+	case d.AdultCount == 0 && analyzer != nil && completeCount == originalCount:
 		d.Message = "No adult content detected in your library."
 	}
 
-	resp := struct {
-		Progress           progressState `json:"progress"`
-		QueueDepth         int           `json:"queueDepth"`
-		AdultCount         int           `json:"adultCount"`
-		MetadataConfigured bool          `json:"metadataConfigured"`
-		Message            string        `json:"message,omitempty"`
-		Error              string        `json:"error,omitempty"`
-		Movies             []movieRow    `json:"movies"`
-		Page               int           `json:"page"`
-		PerPage            int           `json:"perPage"`
-		TotalPages         int           `json:"totalPages"`
-		Total              int           `json:"total"`
-		RadarrAvailable    bool          `json:"radarrAvailable"`
-	}{
-		Progress:           collection.Progress,
-		QueueDepth:         collection.QueueDepth,
-		AdultCount:         collection.AdultCount,
-		MetadataConfigured: collection.MetadataConfigured,
-		Message:            collection.Message,
-		Movies:             rows,
-		Page:               currentPage,
-		PerPage:            perPage,
-		TotalPages:         totalPages,
-		Total:              len(collection.Rows),
-		RadarrAvailable:    collection.RadarrAvailable,
-		Error:              apiErr,
+	if len(d.Movies) == 0 && originalCount > 0 {
+		d.Message = "No movies match the current filters."
 	}
 
-func parsePositiveInt(raw string) int {
-	v := parseNonNegativeInt(raw)
-	if v <= 0 {
-		return 0
-	}
-	return v
-}
-
-func parseNonNegativeInt(raw string) int {
-	if strings.TrimSpace(raw) == "" {
-		return 0
-	}
-	v, err := strconv.Atoi(raw)
-	if err != nil || v < 0 {
-		return 0
+	if err := s.render(w, page{Title: d.Title, Template: "movies.content", Flash: d.Flash, Data: d}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
 	return v
 }

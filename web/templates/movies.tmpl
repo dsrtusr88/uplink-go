@@ -12,16 +12,29 @@
     <p class="muted" id="movies-metadata-disabled" {{if .MetadataConfigured}}style="display:none;"{{end}}>Metadata checks are disabled until TMDB/OMDb keys are configured.</p>
 </div>
 
-<div class="card" id="movies-table-card" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}">
+<div class="card">
     <h2>Indexed Movies</h2>
-    <div class="muted" id="movies-table-empty" {{if .Movies}}style="display:none;"{{end}}>No movies to display.</div>
-    <div style="overflow-x:auto;" id="movies-table-wrapper" {{if not .Movies}}style="display:none;"{{end}}>
+    <div class="table-controls">
+        <form method="get" class="filter-form">
+            <label for="status-filter">Status</label>
+            <select id="status-filter" name="status" onchange="this.form.submit()">
+                {{range .StatusOptions}}
+                <option value="{{.Value}}" {{if eq $.ActiveStatus .Value}}selected{{end}}>{{.Label}}</option>
+                {{end}}
+            </select>
+            {{range .HiddenParams}}
+            <input type="hidden" name="{{.Name}}" value="{{.Value}}">
+            {{end}}
+        </form>
+    </div>
+    {{if gt (len .Movies) 0}}
+    <div style="overflow-x:auto;">
         <table>
             <thead>
                 <tr>
-                    <th>Title</th>
-                    <th>Year</th>
-                    <th>Status</th>
+                    <th class="sortable {{if eq .ActiveSort "title"}}active{{end}}" {{if eq .ActiveSort "title"}}aria-sort="ascending"{{end}}><a href="{{index .SortLinks "title"}}">Title{{if eq .ActiveSort "title"}}<span class="sort-indicator">▲</span>{{end}}</a></th>
+                    <th class="sortable {{if eq .ActiveSort "year"}}active{{end}}" {{if eq .ActiveSort "year"}}aria-sort="ascending"{{end}}><a href="{{index .SortLinks "year"}}">Year{{if eq .ActiveSort "year"}}<span class="sort-indicator">▲</span>{{end}}</a></th>
+                    <th class="sortable {{if eq .ActiveSort "status"}}active{{end}}" {{if eq .ActiveSort "status"}}aria-sort="ascending"{{end}}><a href="{{index .SortLinks "status"}}">Status{{if eq .ActiveSort "status"}}<span class="sort-indicator">▲</span>{{end}}</a></th>
                     <th>Source</th>
                     <th>Genres</th>
                     <th>Warnings</th>
@@ -88,383 +101,12 @@
             </tbody>
         </table>
     </div>
-    <div class="pagination-bar">
-        <div class="muted">
-            {{if gt .Total 0}}
-                Showing {{.Pagination.StartIndex}}–{{.Pagination.EndIndex}} of {{.Total}}
-                {{if gt .Pagination.TotalPages 1}}
-                    · Page {{.Pagination.Page}}{{if gt .Pagination.TotalPages 0}} of {{.Pagination.TotalPages}}{{end}}
-                {{end}}
-            {{else}}
-                No results to display.
-            {{end}}
-        </div>
-        <div class="pagination-actions">
-            {{if .Pagination.HasPrev}}
-            <form method="get">
-                {{range $key, $values := .PreservedQuery}}
-                    {{range $values}}<input type="hidden" name="{{$key}}" value="{{.}}">{{end}}
-                {{end}}
-                <input type="hidden" name="page" value="{{.Pagination.PrevPage}}">
-                <input type="hidden" name="pageSize" value="{{.Pagination.PageSize}}">
-                <input type="hidden" name="limit" value="{{.Pagination.PageSize}}">
-                <input type="hidden" name="offset" value="{{.Pagination.PrevOffset}}">
-                <button type="submit">Previous</button>
-            </form>
-            {{end}}
-            {{if .Pagination.HasMore}}
-            <form method="get">
-                {{range $key, $values := .PreservedQuery}}
-                    {{range $values}}<input type="hidden" name="{{$key}}" value="{{.}}">{{end}}
-                {{end}}
-                <input type="hidden" name="page" value="{{.Pagination.NextPage}}">
-                <input type="hidden" name="pageSize" value="{{.Pagination.PageSize}}">
-                <input type="hidden" name="limit" value="{{.Pagination.PageSize}}">
-                <input type="hidden" name="offset" value="{{.Pagination.NextOffset}}">
-                <button type="submit">Next</button>
-            </form>
-            {{end}}
-        </div>
-    </div>
+    {{else}}
+    {{if .Message}}
+    <p class="muted">{{.Message}}</p>
+    {{else}}
+    <p class="muted">No movies match the current filters.</p>
+    {{end}}
+    {{end}}
 </div>
-
-<script>
-document.addEventListener('DOMContentLoaded', () => {
-    const overviewCard = document.getElementById('movies-overview');
-    const tableCard = document.getElementById('movies-table-card');
-    if (!overviewCard || !tableCard) {
-        return;
-    }
-
-    const statusMessageEl = document.getElementById('movies-status-message');
-    const metadataEnabledEl = document.getElementById('movies-metadata-enabled');
-    const metadataDisabledEl = document.getElementById('movies-metadata-disabled');
-    const adultCountEl = document.getElementById('movies-adult-count');
-    const progressContainer = document.getElementById('movies-progress-container');
-    const progressBar = document.getElementById('movies-progress-bar');
-    const progressText = document.getElementById('movies-progress-text');
-    const tableWrapper = document.getElementById('movies-table-wrapper');
-    const tableBody = document.getElementById('movies-table-body');
-    const emptyState = document.getElementById('movies-table-empty');
-
-    if (!tableBody) {
-        return;
-    }
-
-    const defaultMessageClasses = statusMessageEl ? statusMessageEl.className : '';
-    const refreshAttr = parseInt(overviewCard.dataset.refreshInterval || '5000', 10);
-    const POLL_INTERVAL_MS = Number.isFinite(refreshAttr) && refreshAttr > 0 ? refreshAttr : 5000;
-    // Poll every 5 seconds to avoid overloading Radarr.
-
-    const params = new URLSearchParams(window.location.search);
-    let currentPage = parseInt(params.get('page') || tableCard.dataset.currentPage || '1', 10);
-    if (!Number.isFinite(currentPage) || currentPage <= 0) {
-        currentPage = 1;
-    }
-    const perPageRaw = parseInt(params.get('per_page') || tableCard.dataset.perPage || '50', 10);
-    const perPage = Number.isFinite(perPageRaw) && perPageRaw > 0 ? perPageRaw : 50;
-    let effectivePerPage = perPage;
-
-    const statusURL = new URL('/api/movies/status', window.location.origin);
-    statusURL.searchParams.set('page', currentPage.toString());
-    statusURL.searchParams.set('per_page', perPage.toString());
-
-    function setMessage(message, isError) {
-        if (!statusMessageEl) {
-            return;
-        }
-        statusMessageEl.textContent = message || '';
-        statusMessageEl.style.display = message ? '' : 'none';
-        if (defaultMessageClasses) {
-            statusMessageEl.className = defaultMessageClasses;
-        }
-        if (isError) {
-            statusMessageEl.classList.remove('muted');
-        } else if (defaultMessageClasses && defaultMessageClasses.indexOf('muted') >= 0) {
-            statusMessageEl.classList.add('muted');
-        }
-    }
-
-    function buildProgressText(data) {
-        const progress = data.progress || {};
-        if (!progress.total) {
-            return '';
-        }
-        const percent = typeof progress.percent === 'number' ? progress.percent : 0;
-        const parts = [];
-        parts.push(`${percent.toFixed(1)}% complete · ${progress.complete || 0} / ${progress.total} analyzed`);
-        if (progress.pending) {
-            parts.push(`${progress.pending} running`);
-        }
-        if (progress.scheduled) {
-            parts.push(`${progress.scheduled} queued`);
-        }
-        if (typeof data.queueDepth === 'number' && data.queueDepth > 0) {
-            parts.push(`queue depth ${data.queueDepth}`);
-        }
-        if (progress.nextRetry) {
-            parts.push(`next retry ${progress.nextRetry}`);
-        }
-        return parts.join(' · ');
-    }
-
-    function createCell(tag = 'td') {
-        return document.createElement(tag);
-    }
-
-    function renderTable(rows) {
-        tableBody.innerHTML = '';
-        if (!Array.isArray(rows) || rows.length === 0) {
-            if (tableWrapper) {
-                tableWrapper.style.display = 'none';
-            }
-            if (emptyState) {
-                if (statusMessageEl && statusMessageEl.textContent) {
-                    emptyState.style.display = 'none';
-                } else {
-                    emptyState.textContent = 'No movies to display.';
-                    emptyState.style.display = '';
-                }
-            }
-            return;
-        }
-
-        if (tableWrapper) {
-            tableWrapper.style.display = '';
-        }
-        if (emptyState) {
-            emptyState.style.display = 'none';
-        }
-
-        rows.forEach((row) => {
-            const tr = document.createElement('tr');
-
-            const titleCell = createCell();
-            const titleWrapper = document.createElement('div');
-            if (row.radarrLink) {
-                const link = document.createElement('a');
-                link.className = 'title-link';
-                link.href = row.radarrLink;
-                link.target = '_blank';
-                link.rel = 'noopener';
-                link.textContent = row.title || '';
-                titleWrapper.appendChild(link);
-            } else {
-                titleWrapper.textContent = row.title || '';
-            }
-            titleCell.appendChild(titleWrapper);
-            if (row.imdbId) {
-                const imdb = document.createElement('div');
-                imdb.className = 'muted';
-                imdb.textContent = `IMDB: ${row.imdbId}`;
-                titleCell.appendChild(imdb);
-            }
-            if (row.tmdbId > 0) {
-                const tmdb = document.createElement('div');
-                tmdb.className = 'muted';
-                tmdb.textContent = `TMDB: ${row.tmdbId}`;
-                titleCell.appendChild(tmdb);
-            }
-            if (row.lastCheck) {
-                const lastCheck = document.createElement('div');
-                lastCheck.className = 'muted';
-                lastCheck.textContent = `Last check: ${row.lastCheck}`;
-                titleCell.appendChild(lastCheck);
-            }
-            tr.appendChild(titleCell);
-
-            const yearCell = createCell();
-            yearCell.textContent = row.year > 0 ? row.year : '—';
-            tr.appendChild(yearCell);
-
-            const statusCell = createCell();
-            const statusBadge = document.createElement('span');
-            if (row.pending) {
-                statusBadge.className = 'badge warning';
-                statusBadge.textContent = 'Queued';
-            } else if (row.scheduled) {
-                statusBadge.className = 'badge info';
-                statusBadge.textContent = 'Scheduled';
-                if (row.retryEta) {
-                    statusBadge.textContent += ` · ${row.retryEta}`;
-                }
-            } else if (row.adult) {
-                statusBadge.className = 'badge error';
-                statusBadge.textContent = 'Adult';
-            } else {
-                statusBadge.className = 'badge success';
-                statusBadge.textContent = 'Clean';
-            }
-            statusCell.appendChild(statusBadge);
-            tr.appendChild(statusCell);
-
-            const sourceCell = createCell();
-            if (row.pending) {
-                const pendingText = document.createElement('span');
-                pendingText.className = 'muted';
-                pendingText.textContent = 'Awaiting metadata…';
-                sourceCell.appendChild(pendingText);
-            } else if (row.adult) {
-                if (row.source) {
-                    const sourceText = document.createElement('span');
-                    sourceText.className = 'muted';
-                    sourceText.textContent = row.source;
-                    sourceCell.appendChild(sourceText);
-                    const reason = document.createElement('div');
-                    reason.textContent = row.reason || '';
-                    sourceCell.appendChild(reason);
-                } else {
-                    const detected = document.createElement('span');
-                    detected.className = 'muted';
-                    detected.textContent = 'Detected';
-                    sourceCell.appendChild(detected);
-                }
-            } else if (row.source) {
-                const sourceText = document.createElement('span');
-                sourceText.className = 'muted';
-                sourceText.textContent = row.source;
-                sourceCell.appendChild(sourceText);
-            } else {
-                const dash = document.createElement('span');
-                dash.className = 'muted';
-                dash.textContent = '—';
-                sourceCell.appendChild(dash);
-            }
-            tr.appendChild(sourceCell);
-
-            const genresCell = createCell();
-            const genreWrapper = document.createElement('div');
-            genreWrapper.className = 'pill-list';
-            if (Array.isArray(row.genres) && row.genres.length > 0) {
-                row.genres.forEach((genre) => {
-                    const pill = document.createElement('span');
-                    pill.className = 'pill';
-                    pill.textContent = genre;
-                    genreWrapper.appendChild(pill);
-                });
-            } else {
-                const none = document.createElement('span');
-                none.className = 'muted';
-                none.textContent = '—';
-                genreWrapper.appendChild(none);
-            }
-            genresCell.appendChild(genreWrapper);
-            tr.appendChild(genresCell);
-
-            const warningsCell = createCell();
-            const warningList = Array.isArray(row.warnings) ? row.warnings : [];
-            if (warningList.length > 0 || (row.attempts && row.attempts > 1)) {
-                const warningWrapper = document.createElement('div');
-                warningWrapper.className = 'warnings';
-                warningList.forEach((warning) => {
-                    const span = document.createElement('span');
-                    span.textContent = `⚠ ${warning}`;
-                    warningWrapper.appendChild(span);
-                });
-                if (row.attempts && row.attempts > 1) {
-                    const attempts = document.createElement('span');
-                    attempts.className = 'muted';
-                    attempts.textContent = `Attempts: ${row.attempts}`;
-                    warningWrapper.appendChild(attempts);
-                }
-                warningsCell.appendChild(warningWrapper);
-            } else {
-                const none = document.createElement('span');
-                none.className = 'muted';
-                none.textContent = 'None';
-                warningsCell.appendChild(none);
-            }
-            tr.appendChild(warningsCell);
-
-            tableBody.appendChild(tr);
-        });
-    }
-
-    function renderStatus(data) {
-        const isError = Boolean(data.error);
-        setMessage(data.error || data.message || '', isError);
-
-        if (metadataEnabledEl) {
-            metadataEnabledEl.style.display = data.metadataConfigured ? '' : 'none';
-        }
-        if (metadataDisabledEl) {
-            metadataDisabledEl.style.display = data.metadataConfigured ? 'none' : '';
-        }
-        if (adultCountEl) {
-            adultCountEl.textContent = (data.adultCount ?? 0).toString();
-        }
-
-        if (progressContainer) {
-            if (data.metadataConfigured && data.progress && data.progress.total) {
-                progressContainer.style.display = '';
-                const percent = typeof data.progress.percent === 'number' ? data.progress.percent : 0;
-                if (progressBar) {
-                    const clamped = Math.max(0, Math.min(100, percent));
-                    progressBar.style.width = `${clamped.toFixed(1)}%`;
-                }
-                if (progressText) {
-                    progressText.textContent = buildProgressText(data);
-                    progressText.style.display = '';
-                }
-            } else {
-                progressContainer.style.display = 'none';
-                if (progressBar) {
-                    progressBar.style.width = '0%';
-                }
-                if (progressText) {
-                    progressText.textContent = '';
-                    progressText.style.display = 'none';
-                }
-            }
-        }
-
-        renderTable(data.movies || []);
-
-        const nextPage = data.page ?? currentPage;
-        const nextPerPage = data.perPage ?? perPage;
-
-        if (tableCard) {
-            tableCard.dataset.total = (data.total ?? 0).toString();
-            tableCard.dataset.totalPages = (data.totalPages ?? 0).toString();
-            tableCard.dataset.currentPage = nextPage.toString();
-            tableCard.dataset.perPage = nextPerPage.toString();
-        }
-
-        if (nextPage !== currentPage) {
-            currentPage = nextPage;
-            statusURL.searchParams.set('page', currentPage.toString());
-        }
-
-        if (nextPerPage !== effectivePerPage) {
-            effectivePerPage = nextPerPage;
-            statusURL.searchParams.set('per_page', effectivePerPage.toString());
-        }
-    }
-
-    function handleError(message) {
-        setMessage(message, true);
-        if (progressContainer) {
-            progressContainer.style.display = 'none';
-        }
-    }
-
-    async function fetchStatus() {
-        try {
-            const response = await fetch(statusURL.toString(), { headers: { 'Accept': 'application/json' } });
-            const payload = await response.json();
-            if (!response.ok) {
-                handleError(payload.error || 'Failed to load movie status');
-                return;
-            }
-            renderStatus(payload);
-        } catch (err) {
-            console.error('movies status poll failed', err);
-            handleError('Unable to refresh Radarr status.');
-        }
-    }
-
-    fetchStatus();
-    window.setInterval(fetchStatus, POLL_INTERVAL_MS);
-});
-</script>
 {{end}}
