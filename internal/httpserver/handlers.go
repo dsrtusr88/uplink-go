@@ -28,12 +28,14 @@ type page struct {
 }
 
 type progressState struct {
-	Total     int     `json:"total"`
-	Complete  int     `json:"complete"`
-	Pending   int     `json:"pending"`
-	Scheduled int     `json:"scheduled"`
-	Percent   float64 `json:"percent"`
-	NextRetry string  `json:"nextRetry,omitempty"`
+	Total      int     `json:"total"`
+	Complete   int     `json:"complete"`
+	Pending    int     `json:"pending"`
+	Scheduled  int     `json:"scheduled"`
+	Percent    float64 `json:"percent"`
+	NextRetry  string  `json:"nextRetry,omitempty"`
+	ETASeconds int     `json:"etaSeconds,omitempty"`
+	ETA        string  `json:"eta,omitempty"`
 }
 
 type moviesPageData struct {

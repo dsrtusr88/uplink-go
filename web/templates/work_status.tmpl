@@ -7,6 +7,7 @@
         <div class="progress-container" id="work-status-progress-container" {{if not (gt .Progress.Total 0)}}style="display:none;"{{end}}>
             <div class="progress-bar"><span id="work-status-progress-bar" style="width: {{printf "%.1f" .Progress.Percent}}%;"></span></div>
             <p class="muted" id="work-status-progress-text">{{if gt .Progress.Total 0}}{{printf "%.1f" .Progress.Percent}}% complete · {{.Progress.Complete}} / {{.Progress.Total}} analyzed{{if gt .Progress.Pending 0}} · {{.Progress.Pending}} running{{end}}{{if gt .Progress.Scheduled 0}} · {{.Progress.Scheduled}} queued{{end}}{{if gt .QueueDepth 0}} · queue depth {{.QueueDepth}}{{end}}{{if .Progress.NextRetry}} · next retry {{.Progress.NextRetry}}{{end}}{{end}}</p>
+            <p class="muted" id="work-status-eta-text" {{if not .Progress.ETA}}style="display:none;"{{end}}>Estimated time remaining: {{.Progress.ETA}}</p>
         </div>
         <div class="muted" id="work-status-queue" {{if not (gt .QueueDepth 0)}}style="display:none;"{{end}}>Queue depth: <span id="work-status-queue-depth">{{.QueueDepth}}</span></div>
     </div>
@@ -32,6 +33,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const progressContainer = document.getElementById('work-status-progress-container');
     const progressBar = document.getElementById('work-status-progress-bar');
     const progressText = document.getElementById('work-status-progress-text');
+    const etaText = document.getElementById('work-status-eta-text');
     const queueInfo = document.getElementById('work-status-queue');
     const queueDepthEl = document.getElementById('work-status-queue-depth');
     const syncStatusEl = document.getElementById('work-status-sync-status');
@@ -92,6 +94,51 @@ document.addEventListener('DOMContentLoaded', () => {
         return parts.join(' · ');
     }
 
+    function formatEtaSeconds(totalSeconds) {
+        if (!Number.isFinite(totalSeconds) || totalSeconds <= 0) {
+            return '';
+        }
+        let remaining = Math.round(totalSeconds);
+        if (remaining <= 0) {
+            remaining = 1;
+        }
+
+        const DAY = 86400;
+        const HOUR = 3600;
+        const MINUTE = 60;
+
+        if (remaining >= DAY) {
+            const days = Math.floor(remaining / DAY);
+            remaining %= DAY;
+            if (remaining >= HOUR) {
+                const hours = Math.floor(remaining / HOUR);
+                return `${days}d ${hours}h`;
+            }
+            return `${days}d`;
+        }
+
+        if (remaining >= HOUR) {
+            const hours = Math.floor(remaining / HOUR);
+            remaining %= HOUR;
+            if (remaining >= MINUTE) {
+                const minutes = Math.floor(remaining / MINUTE);
+                return `${hours}h ${minutes}m`;
+            }
+            return `${hours}h`;
+        }
+
+        if (remaining >= MINUTE) {
+            const minutes = Math.floor(remaining / MINUTE);
+            remaining %= MINUTE;
+            if (minutes >= 10 || remaining === 0) {
+                return `${minutes}m`;
+            }
+            return `${minutes}m ${remaining}s`;
+        }
+
+        return `${remaining}s`;
+    }
+
     function updateSyncControls(paused) {
         syncPaused = Boolean(paused);
         statusCard.dataset.syncPaused = syncPaused ? 'true' : 'false';
@@ -112,6 +159,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (queueInfo) {
             queueInfo.style.display = 'none';
+        }
+        if (etaText) {
+            etaText.style.display = 'none';
         }
     }
 
@@ -143,6 +193,26 @@ document.addEventListener('DOMContentLoaded', () => {
                     progressText.textContent = buildProgressText(data);
                     progressText.style.display = '';
                 }
+                if (etaText) {
+                    const eta = data.progress && typeof data.progress.eta === 'string' ? data.progress.eta : '';
+                    if (eta) {
+                        etaText.textContent = `Estimated time remaining: ${eta}`;
+                        etaText.style.display = '';
+                    } else {
+                        const etaSeconds = data.progress && typeof data.progress.etaSeconds === 'number' ? data.progress.etaSeconds : 0;
+                        if (etaSeconds > 0) {
+                            const formatted = formatEtaSeconds(etaSeconds);
+                            if (formatted) {
+                                etaText.textContent = `Estimated time remaining: ${formatted}`;
+                                etaText.style.display = '';
+                            } else {
+                                etaText.style.display = 'none';
+                            }
+                        } else {
+                            etaText.style.display = 'none';
+                        }
+                    }
+                }
             } else {
                 progressContainer.style.display = 'none';
                 if (progressBar) {
@@ -151,6 +221,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (progressText) {
                     progressText.textContent = '';
                     progressText.style.display = 'none';
+                }
+                if (etaText) {
+                    etaText.style.display = 'none';
                 }
             }
         }
