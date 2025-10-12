@@ -140,14 +140,20 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 		}
 
 		if analyzer != nil {
+			fingerprint := analysisFingerprint(m)
 			entry, ok := entryMap[m.ID]
 			if !ok {
 				entry = s.analysis.EnsureEntry(m.ID)
 				entryMap[m.ID] = entry
 			}
 
+			if entry.Fingerprint != fingerprint {
+				entry = s.analysis.ForceEnqueue(m.ID, toAnalyzeMovie(m), fingerprint)
+				entryMap[m.ID] = entry
+			}
+
 			if !entry.Pending && !entry.Complete && queuedThisRequest < maxImmediateQueue {
-				queued := s.analysis.Enqueue(m.ID, toAnalyzeMovie(m))
+				queued := s.analysis.Enqueue(m.ID, toAnalyzeMovie(m), fingerprint)
 				if queued.Pending {
 					entry = queued
 					entryMap[m.ID] = entry

@@ -80,15 +80,16 @@ type SystemStatus struct {
 
 // Movie contains the subset of Radarr movie fields used by the app.
 type Movie struct {
-	ID        int       `json:"id"`
-	Title     string    `json:"title"`
-	Year      int       `json:"year"`
-	TmdbID    int       `json:"tmdbId"`
-	ImdbID    string    `json:"imdbId"`
-	Genres    []string  `json:"genres"`
-	HasFile   bool      `json:"hasFile"`
-	Monitored bool      `json:"monitored"`
-	MovieFile MovieFile `json:"movieFile"`
+	ID           int       `json:"id"`
+	Title        string    `json:"title"`
+	Year         int       `json:"year"`
+	TmdbID       int       `json:"tmdbId"`
+	ImdbID       string    `json:"imdbId"`
+	Genres       []string  `json:"genres"`
+	HasFile      bool      `json:"hasFile"`
+	Monitored    bool      `json:"monitored"`
+	LastInfoSync time.Time `json:"lastInfoSync"`
+	MovieFile    MovieFile `json:"movieFile"`
 }
 
 // MovieFile captures the metadata for a downloaded movie file tracked by Radarr.
