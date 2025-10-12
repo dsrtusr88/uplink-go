@@ -10,7 +10,13 @@ permissions:
 
 jobs:
   propose:
-    if: contains(github.event.comment.body, '/codex')
+    # Guard: require maintainer association plus an explicit slash command so accidental mentions stay ignored.
+    if: >
+      contains(fromJson('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+      && (
+        contains(github.event.comment.body, '/codex')
+        || contains(github.event.comment.body, '/codex-run')
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

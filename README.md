@@ -85,3 +85,14 @@ go test ./...
 
 The repository currently depends only on the Go standard library, so builds are
 fast and hermetic.
+
+### Codex automation
+
+Maintainers can triage small follow-up work by commenting `/codex` (or the
+maintainer-only `/codex-run`) on issues or pull requests. No extra repository
+settings need to be toggled for the guard to work: GitHub automatically
+populates the `author_association` field that the workflow checks. As long as
+the `OPENAI_API_KEY` and `GH_BOT_TOKEN` secrets are present, the job only
+responds to comments from users with the `OWNER`, `MEMBER`, or
+`COLLABORATOR` association, preventing accidental triggers from drive-by
+mentions.
