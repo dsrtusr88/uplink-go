@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/dsrtusr88/uplink-go/internal/analyze"
+	"github.com/dsrtusr88/uplink-go/internal/config"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 )
 
@@ -14,4 +15,44 @@ func toAnalyzeMovie(movie radarr.Movie) analyze.Movie {
 		TmdbID: movie.TmdbID,
 		ImdbID: strings.TrimSpace(movie.ImdbID),
 	}
+}
+
+func filterRadarrMovies(movies []radarr.Movie, cfg config.Config) ([]radarr.Movie, int) {
+	filtered := make([]radarr.Movie, 0, len(movies))
+	hidden := 0
+
+	includeMonitored := cfg.IncludeMonitored
+	includeUnmonitored := cfg.IncludeUnmonitored
+	includeMissing := cfg.IncludeMissing
+	includeExisting := cfg.IncludeExisting
+
+	for _, movie := range movies {
+		if movie.Monitored {
+			if !includeMonitored {
+				hidden++
+				continue
+			}
+		} else {
+			if !includeUnmonitored {
+				hidden++
+				continue
+			}
+		}
+
+		if movie.HasFile {
+			if !includeExisting {
+				hidden++
+				continue
+			}
+		} else {
+			if !includeMissing {
+				hidden++
+				continue
+			}
+		}
+
+		filtered = append(filtered, movie)
+	}
+
+	return filtered, hidden
 }

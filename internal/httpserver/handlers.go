@@ -234,6 +234,10 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	tmdbKey := strings.TrimSpace(r.FormValue("tmdb_apikey"))
 	omdbKey := strings.TrimSpace(r.FormValue("omdb_apikey"))
 	imdbKey := strings.TrimSpace(r.FormValue("imdb_apikey"))
+	includeMonitored := r.FormValue("include_monitored") != ""
+	includeUnmonitored := r.FormValue("include_unmonitored") != ""
+	includeMissing := r.FormValue("include_missing") != ""
+	includeExisting := r.FormValue("include_existing") != ""
 
 	saveErr := s.updateConfig(func(cfg *config.Config) {
 		cfg.RadarrURL = radarrURL

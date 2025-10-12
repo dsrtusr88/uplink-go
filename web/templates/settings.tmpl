@@ -28,6 +28,38 @@
                 <input type="text" id="imdb_apikey" name="imdb_apikey" value="{{.IMDbKey}}" placeholder="imdb-api.com key (optional)">
             </div>
         </div>
+        <h3 style="margin-top:28px;">Library Filters</h3>
+        <p class="muted">Choose which Radarr titles appear on the Library page and are queued for analysis.</p>
+        <div class="form-grid">
+            <div>
+                <label>
+                    <input type="checkbox" id="include_monitored" name="include_monitored" value="1" {{if .IncludeMonitored}}checked{{end}}>
+                    Include monitored titles
+                </label>
+                <p class="muted">Show movies Radarr is currently monitoring.</p>
+            </div>
+            <div>
+                <label>
+                    <input type="checkbox" id="include_unmonitored" name="include_unmonitored" value="1" {{if .IncludeUnmonitored}}checked{{end}}>
+                    Include unmonitored titles
+                </label>
+                <p class="muted">Show movies that are no longer monitored.</p>
+            </div>
+            <div>
+                <label>
+                    <input type="checkbox" id="include_existing" name="include_existing" value="1" {{if .IncludeExisting}}checked{{end}}>
+                    Include titles with files
+                </label>
+                <p class="muted">Keep movies that already exist on disk.</p>
+            </div>
+            <div>
+                <label>
+                    <input type="checkbox" id="include_missing" name="include_missing" value="1" {{if .IncludeMissing}}checked{{end}}>
+                    Include missing titles
+                </label>
+                <p class="muted">Keep movies that Radarr is waiting to download.</p>
+            </div>
+        </div>
         <div style="margin-top:24px; display:flex; gap:16px;">
             <input type="submit" value="Save &amp; Test">
         </div>

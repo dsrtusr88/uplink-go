@@ -12,11 +12,15 @@ import (
 
 // Config holds persistent app settings.
 type Config struct {
-	RadarrURL string `yaml:"radarr_url"`
-	RadarrKey string `yaml:"radarr_apikey"`
-	TMDBKey   string `yaml:"tmdb_apikey"`
-	OMDBKey   string `yaml:"omdb_apikey"`
-	IMDbKey   string `yaml:"imdb_apikey"`
+	RadarrURL          string `yaml:"radarr_url"`
+	RadarrKey          string `yaml:"radarr_apikey"`
+	TMDBKey            string `yaml:"tmdb_apikey"`
+	OMDBKey            string `yaml:"omdb_apikey"`
+	IMDbKey            string `yaml:"imdb_apikey"`
+	IncludeMonitored   bool   `yaml:"include_monitored"`
+	IncludeUnmonitored bool   `yaml:"include_unmonitored"`
+	IncludeMissing     bool   `yaml:"include_missing"`
+	IncludeExisting    bool   `yaml:"include_existing"`
 }
 
 // Path where we store the YAML file.
@@ -40,11 +44,15 @@ func path() (string, error) {
 // Load reads config from file; if missing, it also seeds from env vars.
 func Load() (*Config, error) {
 	cfg := &Config{
-		RadarrURL: os.Getenv("RADARR_URL"),
-		RadarrKey: os.Getenv("RADARR_APIKEY"),
-		TMDBKey:   os.Getenv("TMDB_APIKEY"),
-		OMDBKey:   os.Getenv("OMDB_APIKEY"),
-		IMDbKey:   os.Getenv("IMDB_APIKEY"),
+		RadarrURL:          os.Getenv("RADARR_URL"),
+		RadarrKey:          os.Getenv("RADARR_APIKEY"),
+		TMDBKey:            os.Getenv("TMDB_APIKEY"),
+		OMDBKey:            os.Getenv("OMDB_APIKEY"),
+		IMDbKey:            os.Getenv("IMDB_APIKEY"),
+		IncludeMonitored:   true,
+		IncludeUnmonitored: true,
+		IncludeMissing:     true,
+		IncludeExisting:    true,
 	}
 
 	p, err := path()
@@ -90,6 +98,12 @@ func (c *Config) Save() error {
 	if c.IMDbKey != "" {
 		lines = append(lines, fmt.Sprintf("imdb_apikey: %s", strings.TrimSpace(c.IMDbKey)))
 	}
+	lines = append(lines,
+		fmt.Sprintf("include_monitored: %t", c.IncludeMonitored),
+		fmt.Sprintf("include_unmonitored: %t", c.IncludeUnmonitored),
+		fmt.Sprintf("include_missing: %t", c.IncludeMissing),
+		fmt.Sprintf("include_existing: %t", c.IncludeExisting),
+	)
 	for _, line := range lines {
 		if _, err := writer.WriteString(line + "\n"); err != nil {
 			return err
@@ -126,7 +140,35 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.OMDBKey = value
 		case "imdb_apikey":
 			cfg.IMDbKey = value
+		case "include_monitored":
+			if v, ok := parseBool(value); ok {
+				cfg.IncludeMonitored = v
+			}
+		case "include_unmonitored":
+			if v, ok := parseBool(value); ok {
+				cfg.IncludeUnmonitored = v
+			}
+		case "include_missing":
+			if v, ok := parseBool(value); ok {
+				cfg.IncludeMissing = v
+			}
+		case "include_existing":
+			if v, ok := parseBool(value); ok {
+				cfg.IncludeExisting = v
+			}
 		}
 	}
 	return scanner.Err()
+}
+
+func parseBool(value string) (bool, bool) {
+	lower := strings.ToLower(value)
+	switch lower {
+	case "true", "yes", "1", "on":
+		return true, true
+	case "false", "no", "0", "off":
+		return false, true
+	default:
+		return false, false
+	}
 }

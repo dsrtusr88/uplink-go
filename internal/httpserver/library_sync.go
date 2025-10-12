@@ -65,6 +65,15 @@ func (s *Server) queueLibraryWork(ctx context.Context) {
 		return
 	}
 
+	cfg := s.configCopy()
+	movies, hidden := filterRadarrMovies(movies, cfg)
+	if len(movies) == 0 {
+		if hidden > 0 {
+			log.Printf("httpserver: library sync skipped %d filtered movie(s)", hidden)
+		}
+		return
+	}
+
 	ids := make([]int, 0, len(movies))
 	for _, m := range movies {
 		ids = append(ids, m.ID)
