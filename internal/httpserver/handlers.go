@@ -23,12 +23,6 @@ type page struct {
 	Data     any
 }
 
-type progressState struct {
-	Total    int
-	Complete int
-	Pending  int
-}
-
 func (s *Server) render(w http.ResponseWriter, p page) error {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	return s.templates.Render(w, p)
@@ -71,7 +65,6 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		Source   string
 		Reason   string
 		Warnings []string
-		Pending  bool
 	}
 	type data struct {
 		Title              string
@@ -80,8 +73,6 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		AdultCount         int
 		MetadataConfigured bool
 		Flash              *flash
-		Progress           progressState
-		QueueDepth         int
 	}
 
 	d := data{Title: "Library"}
@@ -110,16 +101,6 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	analyzer := s.analyzer()
 	d.MetadataConfigured = analyzer != nil
 
-	ids := make([]int, 0, len(movies))
-	for _, m := range movies {
-		ids = append(ids, m.ID)
-	}
-
-	entryMap, _ := s.analysis.Snapshot(ids)
-
-	completeCount := 0
-	pendingCount := 0
-
 	for _, m := range movies {
 		row := movieRow{
 			Title:   m.Title,
@@ -131,34 +112,20 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if analyzer != nil {
-			entry, ok := entryMap[m.ID]
-			if !ok {
-				entry = s.analysis.Enqueue(m.ID, analyze.Movie{
-					Title:  strings.TrimSpace(m.Title),
-					Year:   m.Year,
-					TmdbID: m.TmdbID,
-					ImdbID: strings.TrimSpace(m.ImdbID),
-				})
-				entryMap[m.ID] = entry
-			}
-
-			if entry.Pending && !entry.Complete {
-				row.Pending = true
-				pendingCount++
-				row.Warnings = append(row.Warnings, "Metadata analysis queued…")
-			} else if entry.Complete {
-				completeCount++
-				row.Adult = entry.Result.Adult
-				row.Source = entry.Result.Source
-				row.Reason = entry.Result.Reason
-				row.Warnings = append(row.Warnings, entry.Result.Warnings...)
-				if row.Adult {
-					d.AdultCount++
-				}
-			} else {
-				row.Pending = true
-				pendingCount++
-				row.Warnings = append(row.Warnings, "Metadata analysis queued…")
+			lookupCtx, cancelLookup := context.WithTimeout(ctx, 6*time.Second)
+			result := analyzer.Analyze(lookupCtx, analyze.Movie{
+				Title:  m.Title,
+				Year:   m.Year,
+				TmdbID: m.TmdbID,
+				ImdbID: strings.TrimSpace(m.ImdbID),
+			})
+			cancelLookup()
+			row.Adult = result.Adult
+			row.Source = result.Source
+			row.Reason = result.Reason
+			row.Warnings = append(row.Warnings, result.Warnings...)
+			if row.Adult {
+				d.AdultCount++
 			}
 		} else {
 			row.Warnings = append(row.Warnings, "Metadata lookups are disabled. Provide TMDB and/or OMDb API keys in Settings.")
@@ -167,19 +134,9 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 		d.Movies = append(d.Movies, row)
 	}
 
-	d.Progress = progressState{
-		Total:    len(movies),
-		Complete: completeCount,
-		Pending:  pendingCount,
-	}
-	d.QueueDepth = s.analysis.QueueDepth()
-
 	sort.Slice(d.Movies, func(i, j int) bool {
 		if d.Movies[i].Adult != d.Movies[j].Adult {
 			return d.Movies[i].Adult
-		}
-		if d.Movies[i].Pending != d.Movies[j].Pending {
-			return d.Movies[i].Pending
 		}
 		return d.Movies[i].Title < d.Movies[j].Title
 	})
@@ -196,6 +153,15 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func buildAnalyzeMovie(m radarr.Movie) analyze.Movie {
+	return analyze.Movie{
+		Title:  strings.TrimSpace(m.Title),
+		Year:   m.Year,
+		TmdbID: m.TmdbID,
+		ImdbID: strings.TrimSpace(m.ImdbID),
+	}
+}
+
 // -- Settings (GET/POST) --
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
@@ -206,7 +172,6 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		RadarrKey string
 		TMDBKey   string
 		OMDBKey   string
-		IMDbKey   string
 		Flash     *flash
 	}{
 		Title:     "Settings",
@@ -214,7 +179,6 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		RadarrKey: cfg.RadarrKey,
 		TMDBKey:   cfg.TMDBKey,
 		OMDBKey:   cfg.OMDBKey,
-		IMDbKey:   cfg.IMDbKey,
 	}
 
 	if err := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d}); err != nil {
@@ -233,14 +197,12 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	radarrKey := strings.TrimSpace(r.FormValue("radarr_apikey"))
 	tmdbKey := strings.TrimSpace(r.FormValue("tmdb_apikey"))
 	omdbKey := strings.TrimSpace(r.FormValue("omdb_apikey"))
-	imdbKey := strings.TrimSpace(r.FormValue("imdb_apikey"))
 
 	if err := s.updateConfig(func(cfg *config.Config) {
 		cfg.RadarrURL = radarrURL
 		cfg.RadarrKey = radarrKey
 		cfg.TMDBKey = tmdbKey
 		cfg.OMDBKey = omdbKey
-		cfg.IMDbKey = imdbKey
 	}); err != nil {
 		http.Error(w, "failed to save config: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -262,7 +224,6 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		RadarrKey string
 		TMDBKey   string
 		OMDBKey   string
-		IMDbKey   string
 		Flash     *flash
 	}{
 		Title:     "Settings",
@@ -270,7 +231,6 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		RadarrKey: radarrKey,
 		TMDBKey:   tmdbKey,
 		OMDBKey:   omdbKey,
-		IMDbKey:   imdbKey,
 		Flash: &flash{
 			Kind:    flashType,
 			Message: "Settings saved. " + msg,
