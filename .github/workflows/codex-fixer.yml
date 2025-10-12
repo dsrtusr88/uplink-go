@@ -1,0 +1,108 @@
+name: Codex Fixer
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  analyze-and-fix:
+    if: ${{ github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y jq
+          echo "${{ secrets.GH_BOT_TOKEN }}" | gh auth login --with-token
+        env:
+          GH_TOKEN: ${{ secrets.GH_BOT_TOKEN }}
+
+      - name: Download failing run logs
+        run: |
+          RUN_ID="${{ github.event.workflow_run.id }}"
+          gh run download "$RUN_ID" --dir logs --repo "${{ github.repository }}" || true
+        env:
+          GH_TOKEN: ${{ secrets.GH_BOT_TOKEN }}
+
+      - name: Build context for LLM
+        id: ctx
+        run: |
+          LOG_SNIPPET=$(find logs -type f -name "*.txt" -print0 2>/dev/null | xargs -0 -I{} sh -c 'tail -n 300 "{}"' | tail -n 600 || true)
+          echo "log<<EOF" >> $GITHUB_OUTPUT
+          echo "$LOG_SNIPPET" >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Ask LLM for a git patch
+        id: llm
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: |
+          read -r -d '' PROMPT <<'P'
+You are an expert Go/Docker CI fixer for the repository '${{ github.repository }}'.
+The last CI run failed with the following logs:
+
+<<<LOGS>>>
+${{ steps.ctx.outputs.log }}
+<<<END LOGS>>>
+
+Task:
+1) Identify the minimal code/config changes to fix the build/tests.
+2) Return ONLY a valid unified diff (git patch) against the current HEAD.
+3) Do not include explanations or code fences. No commentary, only the diff.
+
+Constraints:
+- Prefer small, surgical edits.
+- Keep project intent: this app scans Radarr, checks BHD & ATH rules, then uses the upload assistant.
+- Preserve existing public APIs unless the failure is due to a recent signature change.
+P
+          curl -sS https://api.openai.com/v1/chat/completions \
+            -H "Authorization: Bearer $OPENAI_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d @- <<JSON > patch.txt
+{
+  "model": "gpt-4o-mini",
+  "temperature": 0,
+  "messages": [
+    {"role": "system", "content": "Return only a unified diff patch applicable with `git apply -p0`."},
+    {"role": "user", "content": "$PROMPT"}
+  ]
+}
+JSON
+          cat patch.txt | jq -r '.choices[0].message.content' > fix.diff
+          head -n 1 fix.diff | grep -E '^(diff --git|Index: |--- )' >/dev/null || { echo "No diff output from LLM"; exit 0; }
+          echo "has_patch=true" >> $GITHUB_OUTPUT
+
+      - name: Apply patch (if any)
+        if: steps.llm.outputs.has_patch == 'true'
+        run: |
+          git config user.name "codex-bot"
+          git config user.email "codex-bot@users.noreply.github.com"
+          git checkout -B codex/fix-${{ github.run_id }}
+          git apply -p0 --whitespace=fix fix.diff
+          git add -A
+          git commit -m "Codex: automatic fix for failing CI (#${{ github.event.workflow_run.run_number }})" || true
+          git push -f origin HEAD
+
+      - name: Open or update PR and auto-merge
+        if: steps.llm.outputs.has_patch == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GH_BOT_TOKEN }}
+        run: |
+          TITLE="Codex: Fix failing CI run ${{ github.event.workflow_run.run_number }}"
+          PR_NUMBER=$(gh pr list --head "codex/fix-${{ github.run_id }}" --json number --jq '.[0].number' || true)
+          if [ -z "$PR_NUMBER" ]; then
+            gh pr create --title "$TITLE" --body "Automated fix for CI failure. Triggered by workflow_run." --base main --head "codex/fix-${{ github.run_id }}"
+          else
+            gh pr edit "$PR_NUMBER" --title "$TITLE"
+          fi
+          PR_NUMBER=$(gh pr list --head "codex/fix-${{ github.run_id }}" --json number --jq '.[0].number')
+          gh pr merge "$PR_NUMBER" --auto --squash
