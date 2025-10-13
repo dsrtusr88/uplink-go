@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
+	"log"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -12,8 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dsrtusr88/uplink-go/internal/config"
+	"github.com/dsrtusr88/uplink-go/internal/prowlarr"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/dsrtusr88/uplink-go/internal/uploadassistant"
 )
@@ -164,32 +168,56 @@ type uploadAssistantReadyPageData struct {
 }
 
 type settingsPageData struct {
-	Title                   string
-	RadarrURL               string
-	RadarrKey               string
-	TMDBKey                 string
-	OMDBKey                 string
-	IMDbKey                 string
-	MediaInfoPath           string
-	MediaRoot               string
-	IncludeMonitored        bool
-	IncludeMissing          bool
-	IncludeExisting         bool
-	IncludeUnmonitored      bool
-	UploadAssistantEnabled  bool
-	UploadAssistantPython   string
-	UploadAssistantWorkDir  string
-	UploadAssistantEntries  []uploadAssistantEntryView
-	UploadAssistantTypes    []uploadAssistantTypeOption
-	UploadAssistantNextIdx  int
-	UploadAssistantUserArgs string
-	UploadAssistantBuilder  []uploadAssistantBuilderSection
-	Flash                   *flash
-	ActiveSection           string
+	Title                      string
+	RadarrURL                  string
+	RadarrKey                  string
+	ProwlarrURL                string
+	ProwlarrKey                string
+	TMDBKey                    string
+	OMDBKey                    string
+	IMDbKey                    string
+	MediaInfoPath              string
+	MediaRoot                  string
+	IncludeMonitored           bool
+	IncludeMissing             bool
+	IncludeExisting            bool
+	IncludeUnmonitored         bool
+	UploadAssistantEnabled     bool
+	UploadAssistantPython      string
+	UploadAssistantWorkDir     string
+	UploadAssistantEntries     []uploadAssistantEntryView
+	UploadAssistantTypes       []uploadAssistantTypeOption
+	UploadAssistantNextIdx     int
+	UploadAssistantUserArgs    string
+	UploadAssistantBuilder     []uploadAssistantBuilderSection
+	UploadAssistantBuilderJSON template.JS
+	ProwlarrConnected          bool
+	ProwlarrMessage            string
+	Flash                      *flash
+	ActiveSection              string
+}
+
+type prowlarrTrackerSuggestion struct {
+	Code           string                 `json:"code"`
+	Name           string                 `json:"name"`
+	Implementation string                 `json:"implementation"`
+	Entries        []prowlarrTrackerEntry `json:"entries"`
+}
+
+type prowlarrTrackerEntry struct {
+	Section    string   `json:"section"`
+	Subsection string   `json:"subsection,omitempty"`
+	Key        string   `json:"key"`
+	Type       string   `json:"type"`
+	Value      string   `json:"value,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	Default    string   `json:"default"`
+	Help       string   `json:"help,omitempty"`
 }
 
 const (
 	settingsSectionRadarr          = "radarr"
+	settingsSectionProwlarr        = "prowlarr"
 	settingsSectionUploadAssistant = "upload-assistant"
 	settingsSectionConfigBuilder   = "config-builder"
 	settingsSectionUserArgs        = "user-args"
@@ -203,6 +231,8 @@ func normalizeSettingsSection(raw string) string {
 		return settingsSectionConfigBuilder
 	case settingsSectionUserArgs, "userargs", "user_args":
 		return settingsSectionUserArgs
+	case settingsSectionProwlarr:
+		return settingsSectionProwlarr
 	case settingsSectionRadarr:
 		return settingsSectionRadarr
 	default:
@@ -217,6 +247,7 @@ func settingsSubnav(active string) []subnavItem {
 		section string
 	}{
 		{label: "Radarr Configuration", section: settingsSectionRadarr},
+		{label: "Prowlarr", section: settingsSectionProwlarr},
 		{label: "Upload Assistant", section: settingsSectionUploadAssistant},
 		{label: "Config Builder", section: settingsSectionConfigBuilder},
 		{label: "user_args.json", section: settingsSectionUserArgs},
@@ -237,29 +268,486 @@ func newSettingsPageData(cfg config.Config, entries []config.UploadAssistantEntr
 	entryViews := makeUploadAssistantEntryViews(entries)
 	nextIdx := len(entryViews)
 	return settingsPageData{
-		Title:                   "Settings",
-		RadarrURL:               cfg.RadarrURL,
-		RadarrKey:               cfg.RadarrKey,
-		TMDBKey:                 cfg.TMDBKey,
-		OMDBKey:                 cfg.OMDBKey,
-		IMDbKey:                 cfg.IMDbKey,
-		MediaInfoPath:           cfg.MediaInfoPath,
-		MediaRoot:               cfg.MediaRoot,
-		IncludeMonitored:        cfg.IncludeMonitored,
-		IncludeMissing:          cfg.IncludeMissing,
-		IncludeExisting:         cfg.IncludeExisting,
-		IncludeUnmonitored:      cfg.IncludeUnmonitored,
-		UploadAssistantEnabled:  cfg.UploadAssistantEnabled,
-		UploadAssistantPython:   cfg.UploadAssistantPython,
-		UploadAssistantWorkDir:  cfg.UploadAssistantWorkDir,
-		UploadAssistantEntries:  entryViews,
-		UploadAssistantTypes:    uploadAssistantTypeOptions(),
-		UploadAssistantNextIdx:  nextIdx,
-		UploadAssistantUserArgs: cfg.UploadAssistantUserArgs,
-		UploadAssistantBuilder:  uploadAssistantBuilderSections,
-		Flash:                   flash,
-		ActiveSection:           normalizeSettingsSection(active),
+		Title:                      "Settings",
+		RadarrURL:                  cfg.RadarrURL,
+		RadarrKey:                  cfg.RadarrKey,
+		ProwlarrURL:                cfg.ProwlarrURL,
+		ProwlarrKey:                cfg.ProwlarrKey,
+		TMDBKey:                    cfg.TMDBKey,
+		OMDBKey:                    cfg.OMDBKey,
+		IMDbKey:                    cfg.IMDbKey,
+		MediaInfoPath:              cfg.MediaInfoPath,
+		MediaRoot:                  cfg.MediaRoot,
+		IncludeMonitored:           cfg.IncludeMonitored,
+		IncludeMissing:             cfg.IncludeMissing,
+		IncludeExisting:            cfg.IncludeExisting,
+		IncludeUnmonitored:         cfg.IncludeUnmonitored,
+		UploadAssistantEnabled:     cfg.UploadAssistantEnabled,
+		UploadAssistantPython:      cfg.UploadAssistantPython,
+		UploadAssistantWorkDir:     cfg.UploadAssistantWorkDir,
+		UploadAssistantEntries:     entryViews,
+		UploadAssistantTypes:       uploadAssistantTypeOptions(),
+		UploadAssistantNextIdx:     nextIdx,
+		UploadAssistantUserArgs:    cfg.UploadAssistantUserArgs,
+		UploadAssistantBuilder:     uploadAssistantBuilderSections,
+		UploadAssistantBuilderJSON: template.JS(uploadAssistantBuilderJSON()),
+		Flash:                      flash,
+		ActiveSection:              normalizeSettingsSection(active),
 	}
+}
+
+type uploadAssistantBuilderEntryData struct {
+	Section        string   `json:"section"`
+	Subsection     string   `json:"subsection,omitempty"`
+	Key            string   `json:"key"`
+	Type           string   `json:"type"`
+	TypeLabel      string   `json:"typeLabel"`
+	Value          string   `json:"value,omitempty"`
+	Values         []string `json:"values,omitempty"`
+	DefaultDisplay string   `json:"defaultDisplay"`
+	Help           string   `json:"help,omitempty"`
+}
+
+type uploadAssistantBuilderSubsectionData struct {
+	Name        string                            `json:"name"`
+	Description string                            `json:"description,omitempty"`
+	Entries     []uploadAssistantBuilderEntryData `json:"entries"`
+}
+
+type uploadAssistantBuilderSectionData struct {
+	ID          string                                 `json:"id"`
+	Label       string                                 `json:"label"`
+	Description string                                 `json:"description,omitempty"`
+	Entries     []uploadAssistantBuilderEntryData      `json:"entries,omitempty"`
+	Subsections []uploadAssistantBuilderSubsectionData `json:"subsections,omitempty"`
+}
+
+func makeUploadAssistantBuilderData() []uploadAssistantBuilderSectionData {
+	if len(uploadAssistantBuilderSections) == 0 {
+		return nil
+	}
+
+	makeEntry := func(entry uploadAssistantBuilderEntry) uploadAssistantBuilderEntryData {
+		data := uploadAssistantBuilderEntryData{
+			Section:        entry.Section,
+			Subsection:     entry.Subsection,
+			Key:            entry.Key,
+			Type:           string(entry.Type),
+			TypeLabel:      entry.Type.Label(),
+			Value:          entry.Value,
+			DefaultDisplay: entry.DefaultDisplay(),
+			Help:           entry.Help,
+		}
+		if len(entry.Values) > 0 {
+			data.Values = append([]string(nil), entry.Values...)
+		}
+		return data
+	}
+
+	sections := make([]uploadAssistantBuilderSectionData, 0, len(uploadAssistantBuilderSections))
+	for _, section := range uploadAssistantBuilderSections {
+		sec := uploadAssistantBuilderSectionData{
+			ID:          section.ID,
+			Label:       section.Label,
+			Description: section.Description,
+		}
+		if len(section.Entries) > 0 {
+			sec.Entries = make([]uploadAssistantBuilderEntryData, 0, len(section.Entries))
+			for _, entry := range section.Entries {
+				sec.Entries = append(sec.Entries, makeEntry(entry))
+			}
+		}
+		if len(section.Subsections) > 0 {
+			sec.Subsections = make([]uploadAssistantBuilderSubsectionData, 0, len(section.Subsections))
+			for _, subsection := range section.Subsections {
+				sub := uploadAssistantBuilderSubsectionData{
+					Name:        subsection.Name,
+					Description: subsection.Description,
+				}
+				if len(subsection.Entries) > 0 {
+					sub.Entries = make([]uploadAssistantBuilderEntryData, 0, len(subsection.Entries))
+					for _, entry := range subsection.Entries {
+						sub.Entries = append(sub.Entries, makeEntry(entry))
+					}
+				}
+				sec.Subsections = append(sec.Subsections, sub)
+			}
+		}
+		sections = append(sections, sec)
+	}
+	return sections
+}
+
+func uploadAssistantBuilderJSON() string {
+	data := makeUploadAssistantBuilderData()
+	if len(data) == 0 {
+		return "[]"
+	}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		log.Printf("serialize upload assistant builder sections: %v", err)
+		return "[]"
+	}
+	return string(raw)
+}
+
+func (s *Server) handleProwlarrIndexers(w http.ResponseWriter, r *http.Request) {
+	client := s.prowlarrClient()
+	if client == nil {
+		http.Error(w, "Prowlarr is not configured", http.StatusServiceUnavailable)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+
+	indexers, err := client.Indexers(ctx)
+	if err != nil {
+		http.Error(w, "fetch Prowlarr indexers: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	suggestions, codes, unmatched := prowlarrSuggestionsFromIndexers(indexers)
+
+	resp := struct {
+		Trackers  []prowlarrTrackerSuggestion `json:"trackers"`
+		Codes     []string                    `json:"codes"`
+		Unmatched []string                    `json:"unmatched"`
+	}{
+		Trackers:  suggestions,
+		Codes:     codes,
+		Unmatched: unmatched,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	encoder := json.NewEncoder(w)
+	if err := encoder.Encode(resp); err != nil {
+		http.Error(w, "encode response: "+err.Error(), http.StatusInternalServerError)
+	}
+}
+
+func prowlarrSuggestionsFromIndexers(indexers []prowlarr.Indexer) ([]prowlarrTrackerSuggestion, []string, []string) {
+	section := trackersBuilderSection()
+	if section == nil {
+		return nil, nil, nil
+	}
+
+	fieldSection := *section
+	seenCodes := make(map[string]struct{})
+	suggestions := make([]prowlarrTrackerSuggestion, 0, len(indexers))
+	codes := make([]string, 0)
+	unmatched := make([]string, 0)
+
+	for _, idx := range indexers {
+		code, subsection := matchProwlarrIndexer(idx, &fieldSection)
+		if code == "" || subsection == nil {
+			name := strings.TrimSpace(idx.Name)
+			if name == "" {
+				name = strings.TrimSpace(idx.Implementation)
+			}
+			if name == "" {
+				name = fmt.Sprintf("Indexer %d", idx.ID)
+			}
+			unmatched = append(unmatched, name)
+			continue
+		}
+
+		entries := buildProwlarrTrackerEntries(*subsection, idx)
+		suggestions = append(suggestions, prowlarrTrackerSuggestion{
+			Code:           code,
+			Name:           idx.Name,
+			Implementation: idx.Implementation,
+			Entries:        entries,
+		})
+
+		if _, ok := seenCodes[code]; !ok {
+			seenCodes[code] = struct{}{}
+			codes = append(codes, code)
+		}
+	}
+
+	sort.Slice(suggestions, func(i, j int) bool {
+		if suggestions[i].Code == suggestions[j].Code {
+			return strings.ToLower(suggestions[i].Name) < strings.ToLower(suggestions[j].Name)
+		}
+		return suggestions[i].Code < suggestions[j].Code
+	})
+	sort.Strings(codes)
+	sort.Strings(unmatched)
+
+	return suggestions, codes, unmatched
+}
+
+func trackersBuilderSection() *uploadAssistantBuilderSection {
+	for i := range uploadAssistantBuilderSections {
+		section := &uploadAssistantBuilderSections[i]
+		if strings.EqualFold(section.Label, "TRACKERS") {
+			return section
+		}
+	}
+	return nil
+}
+
+func matchProwlarrIndexer(idx prowlarr.Indexer, section *uploadAssistantBuilderSection) (string, *uploadAssistantBuilderSubsection) {
+	if section == nil {
+		return "", nil
+	}
+	candidates := prowlarrCandidateCodes(idx)
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		for i := range section.Subsections {
+			name := strings.ToUpper(strings.TrimSpace(section.Subsections[i].Name))
+			if name == candidate {
+				return name, &section.Subsections[i]
+			}
+		}
+	}
+	return "", nil
+}
+
+func prowlarrCandidateCodes(idx prowlarr.Indexer) []string {
+	seen := make(map[string]struct{})
+	add := func(raw string) {
+		normalized := normalizeTrackerCode(raw)
+		if normalized != "" {
+			seen[normalized] = struct{}{}
+		}
+		if abbrev := trackerAbbreviation(raw); abbrev != "" {
+			seen[abbrev] = struct{}{}
+		}
+		if initials := trackerInitials(raw); initials != "" {
+			seen[initials] = struct{}{}
+		}
+	}
+	add(idx.Name)
+	add(idx.Implementation)
+	add(idx.ImplementationName)
+	add(idx.AppProfileName)
+
+	out := make([]string, 0, len(seen))
+	for code := range seen {
+		out = append(out, code)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizeTrackerCode(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(unicode.ToUpper(r))
+		}
+	}
+	return b.String()
+}
+
+func trackerAbbreviation(raw string) string {
+	var b strings.Builder
+	for i, r := range raw {
+		if unicode.IsUpper(r) {
+			b.WriteRune(r)
+			continue
+		}
+		if i == 0 && unicode.IsLetter(r) {
+			b.WriteRune(unicode.ToUpper(r))
+		}
+	}
+	if b.Len() >= 2 {
+		return b.String()
+	}
+	return ""
+}
+
+func trackerInitials(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	word := false
+	for _, r := range raw {
+		if unicode.IsLetter(r) {
+			if !word {
+				b.WriteRune(unicode.ToUpper(r))
+				word = true
+			}
+			continue
+		}
+		if unicode.IsDigit(r) {
+			if !word {
+				b.WriteRune(r)
+				word = true
+			}
+			continue
+		}
+		word = false
+	}
+	if b.Len() >= 2 {
+		return b.String()
+	}
+	return ""
+}
+
+type prowlarrFieldValue struct {
+	value  string
+	values []string
+}
+
+func buildProwlarrTrackerEntries(subsection uploadAssistantBuilderSubsection, idx prowlarr.Indexer) []prowlarrTrackerEntry {
+	values := buildProwlarrFieldMap(idx)
+	entries := make([]prowlarrTrackerEntry, 0, len(subsection.Entries))
+
+	for _, builderEntry := range subsection.Entries {
+		key := strings.ToLower(strings.TrimSpace(builderEntry.Key))
+		if key == "" {
+			continue
+		}
+		field, ok := values[key]
+		if !ok {
+			collapsed := strings.ReplaceAll(key, "_", "")
+			field, ok = values[collapsed]
+			if !ok {
+				continue
+			}
+		}
+
+		entry := prowlarrTrackerEntry{
+			Section:    builderEntry.Section,
+			Subsection: builderEntry.Subsection,
+			Key:        builderEntry.Key,
+			Type:       string(builderEntry.Type),
+			Default:    builderEntry.DefaultDisplay(),
+			Help:       builderEntry.Help,
+		}
+
+		switch builderEntry.Type {
+		case config.UploadAssistantValueList:
+			vals := field.values
+			if len(vals) == 0 && field.value != "" {
+				vals = splitListCandidates(field.value)
+			}
+			if len(vals) == 0 {
+				continue
+			}
+			entry.Values = vals
+		case config.UploadAssistantValueNone:
+			continue
+		default:
+			if strings.TrimSpace(field.value) == "" {
+				continue
+			}
+			entry.Value = strings.TrimSpace(field.value)
+		}
+
+		entries = append(entries, entry)
+	}
+
+	return entries
+}
+
+func splitListCandidates(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	if strings.Contains(raw, "\n") {
+		parts := strings.Split(raw, "\n")
+		out := make([]string, 0, len(parts))
+		for _, part := range parts {
+			trimmed := strings.TrimSpace(part)
+			if trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	if strings.Contains(raw, ",") {
+		parts := strings.Split(raw, ",")
+		out := make([]string, 0, len(parts))
+		for _, part := range parts {
+			trimmed := strings.TrimSpace(part)
+			if trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+	return []string{raw}
+}
+
+func buildProwlarrFieldMap(idx prowlarr.Indexer) map[string]prowlarrFieldValue {
+	values := make(map[string]prowlarrFieldValue)
+	for _, field := range idx.Fields {
+		key := normalizeProwlarrFieldName(field.Name)
+		if key == "" {
+			continue
+		}
+		value := strings.TrimSpace(field.StringValue())
+		list := field.StringSlice()
+		cleaned := make([]string, 0, len(list))
+		for _, item := range list {
+			trimmed := strings.TrimSpace(item)
+			if trimmed != "" {
+				cleaned = append(cleaned, trimmed)
+			}
+		}
+		if value == "" && len(cleaned) == 0 {
+			continue
+		}
+		stored := prowlarrFieldValue{value: value, values: cleaned}
+		values[key] = stored
+		collapsed := strings.ReplaceAll(key, "_", "")
+		if collapsed != key {
+			values[collapsed] = stored
+		}
+	}
+	return values
+}
+
+func normalizeProwlarrFieldName(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	lastUnderscore := false
+	for _, r := range raw {
+		switch {
+		case unicode.IsUpper(r):
+			if b.Len() > 0 && !lastUnderscore {
+				b.WriteRune('_')
+			}
+			b.WriteRune(unicode.ToLower(r))
+			lastUnderscore = false
+		case unicode.IsLower(r) || unicode.IsDigit(r):
+			b.WriteRune(r)
+			lastUnderscore = false
+		default:
+			if !lastUnderscore {
+				b.WriteRune('_')
+				lastUnderscore = true
+			}
+		}
+	}
+	out := b.String()
+	out = strings.Trim(out, "_")
+	for strings.Contains(out, "__") {
+		out = strings.ReplaceAll(out, "__", "_")
+	}
+	return out
 }
 
 func makeUploadAssistantEntryViews(entries []config.UploadAssistantEntry) []uploadAssistantEntryView {
@@ -1316,6 +1804,9 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	section := normalizeSettingsSection(r.URL.Query().Get("section"))
 	cfg := s.configCopy()
 	d := newSettingsPageData(cfg, cfg.UploadAssistantEntries, section, nil)
+	prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
+	d.ProwlarrConnected = prowlarrOK
+	d.ProwlarrMessage = prowlarrMsg
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 	if renderErr != nil {
@@ -1380,6 +1871,45 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			Kind:    flashType,
 			Message: "Radarr settings saved. " + msg,
 		})
+		prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
+		d.ProwlarrConnected = prowlarrOK
+		d.ProwlarrMessage = prowlarrMsg
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
+		if renderErr != nil {
+			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		}
+		return
+
+	case settingsSectionProwlarr:
+		prowlarrURL := strings.TrimSpace(r.FormValue("prowlarr_url"))
+		prowlarrKey := strings.TrimSpace(r.FormValue("prowlarr_apikey"))
+
+		saveErr := s.updateConfig(func(cfg *config.Config) {
+			cfg.ProwlarrURL = prowlarrURL
+			cfg.ProwlarrKey = prowlarrKey
+		})
+		if saveErr != nil {
+			http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		ok, msg := s.testProwlarr(r.Context(), true)
+
+		flashType := "success"
+		if !ok {
+			flashType = "warning"
+			if prowlarrURL != "" && prowlarrKey != "" {
+				flashType = "error"
+			}
+		}
+
+		updated := s.configCopy()
+		d := newSettingsPageData(updated, updated.UploadAssistantEntries, section, &flash{
+			Kind:    flashType,
+			Message: "Prowlarr settings saved. " + msg,
+		})
+		d.ProwlarrConnected = ok
+		d.ProwlarrMessage = msg
 		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
@@ -1415,6 +1945,9 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			Kind:    "success",
 			Message: "Upload Assistant settings saved.",
 		})
+		prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
+		d.ProwlarrConnected = prowlarrOK
+		d.ProwlarrMessage = prowlarrMsg
 		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
@@ -1461,6 +1994,9 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			Kind:    "success",
 			Message: "Upload Assistant config builder saved.",
 		})
+		prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
+		d.ProwlarrConnected = prowlarrOK
+		d.ProwlarrMessage = prowlarrMsg
 		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
@@ -1491,6 +2027,9 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			Kind:    "success",
 			Message: "user_args.json overrides saved.",
 		})
+		prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
+		d.ProwlarrConnected = prowlarrOK
+		d.ProwlarrMessage = prowlarrMsg
 		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
