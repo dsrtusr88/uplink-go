@@ -33,9 +33,11 @@ and API key in **Settings**. The app immediately confirms the connection so you
 know the credentials are correct.
 
 Set the MediaInfo binary (leave blank to resolve `mediainfo` from
-`PATH`) and ensure the `/media` mount mirrors the volume Radarr sees. Uplink
-uses that path to run MediaInfo against each file locally so tracker readiness
-is accurate even when Radarr's metadata is stale.
+`PATH`). Uplink reads the full path for each movie directly from Radarr and
+runs MediaInfo locally so tracker readiness is accurate even when Radarr's
+metadata is stale. If the path Radarr reports is not reachable inside the
+Uplink container, point the **Library root** setting at the mounted directory
+that mirrors Radarr's view (for example `/media`).
 
 ### Local development build
 

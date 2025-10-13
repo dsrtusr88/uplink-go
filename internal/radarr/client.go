@@ -85,6 +85,7 @@ type Movie struct {
 	Year         int       `json:"year"`
 	TmdbID       int       `json:"tmdbId"`
 	ImdbID       string    `json:"imdbId"`
+	Path         string    `json:"path"`
 	Genres       []string  `json:"genres"`
 	HasFile      bool      `json:"hasFile"`
 	Monitored    bool      `json:"monitored"`
