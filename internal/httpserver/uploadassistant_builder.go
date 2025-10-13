@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/dsrtusr88/uplink-go/internal/config"
+	uadata "github.com/dsrtusr88/uplink-go/third_party/upload-assistant/data"
 )
 
 type uploadAssistantBuilderEntry struct {
@@ -128,24 +130,37 @@ func loadUploadAssistantBuilderSections() []uploadAssistantBuilderSection {
 }
 
 func parseUploadAssistantExampleConfig() ([]uploadAssistantBuilderSection, error) {
-	file, err := os.Open(uploadAssistantExampleConfigPath)
-	if err != nil {
-		return nil, fmt.Errorf("open example config: %w", err)
+	if uploadAssistantExampleConfigPath != "" {
+		file, err := os.Open(uploadAssistantExampleConfigPath)
+		if err == nil {
+			defer file.Close()
+			return parseUploadAssistantExampleConfigReader(file, uploadAssistantExampleConfigPath)
+		}
+		if len(uadata.ExampleConfig) == 0 {
+			return nil, fmt.Errorf("open example config: %w", err)
+		}
+		log.Printf("upload assistant builder: open %s: %v (falling back to embedded copy)", uploadAssistantExampleConfigPath, err)
 	}
-	defer file.Close()
 
+	if len(uadata.ExampleConfig) == 0 {
+		return nil, errors.New("upload assistant example config data is unavailable")
+	}
+	return parseUploadAssistantExampleConfigReader(bytes.NewReader(uadata.ExampleConfig), "embedded example config")
+}
+
+func parseUploadAssistantExampleConfigReader(r io.Reader, source string) ([]uploadAssistantBuilderSection, error) {
 	parser := newExampleConfigParser()
-	scanner := bufio.NewScanner(file)
+	scanner := bufio.NewScanner(r)
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
 		line := scanner.Text()
 		if err := parser.consume(line, lineNo); err != nil {
-			return nil, fmt.Errorf("parse %s line %d: %w", uploadAssistantExampleConfigPath, lineNo, err)
+			return nil, fmt.Errorf("parse %s line %d: %w", source, lineNo, err)
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("scan example config: %w", err)
+		return nil, fmt.Errorf("scan %s: %w", source, err)
 	}
 	return transformExampleConfigSections(parser.builderSections()), nil
 }
