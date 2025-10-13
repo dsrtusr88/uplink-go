@@ -21,6 +21,7 @@ type Config struct {
 	ProwlarrURL             string `yaml:"prowlarr_url"`
 	ProwlarrKey             string `yaml:"prowlarr_apikey"`
 	TMDBKey                 string `yaml:"tmdb_apikey"`
+	TMDBRootCA              string `yaml:"tmdb_root_ca"`
 	OMDBKey                 string `yaml:"omdb_apikey"`
 	IMDbKey                 string `yaml:"imdb_apikey"`
 	MediaInfoPath           string `yaml:"mediainfo_path"`
@@ -95,6 +96,7 @@ func Load() (*Config, error) {
 		ProwlarrURL:            os.Getenv("PROWLARR_URL"),
 		ProwlarrKey:            os.Getenv("PROWLARR_APIKEY"),
 		TMDBKey:                os.Getenv("TMDB_APIKEY"),
+		TMDBRootCA:             os.Getenv("TMDB_ROOT_CA"),
 		OMDBKey:                os.Getenv("OMDB_APIKEY"),
 		IMDbKey:                os.Getenv("IMDB_APIKEY"),
 		MediaInfoPath:          os.Getenv("MEDIAINFO_PATH"),
@@ -135,6 +137,9 @@ func Load() (*Config, error) {
 	}
 	if v := strings.TrimSpace(os.Getenv("MEDIA_ROOT")); v != "" {
 		cfg.MediaRoot = v
+	}
+	if v := strings.TrimSpace(os.Getenv("TMDB_ROOT_CA")); v != "" {
+		cfg.TMDBRootCA = v
 	}
 
 	p, err := path()
@@ -179,6 +184,9 @@ func (c *Config) Save() error {
 	}
 	if c.TMDBKey != "" {
 		lines = append(lines, fmt.Sprintf("tmdb_apikey: %s", strings.TrimSpace(c.TMDBKey)))
+	}
+	if strings.TrimSpace(c.TMDBRootCA) != "" {
+		lines = append(lines, fmt.Sprintf("tmdb_root_ca: %s", strings.TrimSpace(c.TMDBRootCA)))
 	}
 	if c.OMDBKey != "" {
 		lines = append(lines, fmt.Sprintf("omdb_apikey: %s", strings.TrimSpace(c.OMDBKey)))

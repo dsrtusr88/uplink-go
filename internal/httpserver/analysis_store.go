@@ -103,6 +103,7 @@ func configSignature(cfg config.Config) string {
 		strings.TrimSpace(cfg.RadarrURL),
 		strings.TrimSpace(cfg.RadarrKey),
 		strings.TrimSpace(cfg.TMDBKey),
+		strings.TrimSpace(cfg.TMDBRootCA),
 		strings.TrimSpace(cfg.OMDBKey),
 		strings.TrimSpace(cfg.IMDbKey),
 		strconv.FormatBool(cfg.IncludeMonitored),

@@ -313,6 +313,14 @@ func (s *Server) rebuildIntegrationsLocked() {
 	var tmdbClient *tmdb.Client
 	if s.cfg.TMDBKey != "" {
 		tmdbClient = tmdb.NewClient(s.cfg.TMDBKey)
+		if caPath := strings.TrimSpace(s.cfg.TMDBRootCA); caPath != "" {
+			pemData, err := os.ReadFile(caPath)
+			if err != nil {
+				log.Printf("tmdb root ca %q: %v", caPath, err)
+			} else if err := tmdbClient.ConfigureRootCAs(pemData); err != nil {
+				log.Printf("tmdb root ca: %v", err)
+			}
+		}
 	}
 
 	var omdbClient *omdb.Client
