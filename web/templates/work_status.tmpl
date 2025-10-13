@@ -17,6 +17,18 @@
         <button type="button" id="work-status-refresh-btn" class="button-secondary">Refresh library</button>
         <button type="button" id="work-status-toggle-sync" class="button-secondary">{{if .SyncPaused}}Resume auto-sync{{else}}Pause auto-sync{{end}}</button>
     </div>
+    <div id="work-status-readiness" class="tracker-readiness" {{if not .TrackerReadiness}}style="display:none;"{{end}}>
+        <h3>Tracker readiness</h3>
+        <div id="work-status-readiness-list" class="tracker-status">
+            {{range .TrackerReadiness}}
+            <span class="tracker-badge {{if eq .Status "pass"}}pass{{else if eq .Status "fail"}}fail{{else}}unknown{{end}}" data-tracker="{{.Tracker}}" {{with .Reason}}title="{{.}}"{{end}}>
+                <span class="tracker-code">{{.Tracker}}</span>
+                <span class="tracker-state">{{if eq .Status "pass"}}Pass{{else if eq .Status "fail"}}Fail{{else}}Review{{end}}</span>
+            </span>
+            {{end}}
+        </div>
+        <p class="muted">Readiness combines TMDB metadata checks with Radarr MediaInfo coverage.</p>
+    </div>
 </div>
 
 <script>
@@ -39,6 +51,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const syncStatusEl = document.getElementById('work-status-sync-status');
     const refreshButton = document.getElementById('work-status-refresh-btn');
     const toggleSyncButton = document.getElementById('work-status-toggle-sync');
+    const readinessContainer = document.getElementById('work-status-readiness');
+    const readinessList = document.getElementById('work-status-readiness-list');
 
     const defaultMessageClasses = messageEl ? messageEl.className : '';
     const refreshAttr = parseInt(statusCard.dataset.refreshInterval || '5000', 10);
@@ -237,6 +251,54 @@ document.addEventListener('DOMContentLoaded', () => {
                 }
             } else {
                 queueInfo.style.display = 'none';
+            }
+        }
+
+        if (readinessContainer && readinessList) {
+            const readiness = Array.isArray(data.trackerReadiness) ? data.trackerReadiness : [];
+            readinessList.innerHTML = '';
+            if (readiness.length === 0) {
+                readinessContainer.style.display = 'none';
+            } else {
+                readinessContainer.style.display = '';
+                readiness.forEach((item) => {
+                    if (!item) {
+                        return;
+                    }
+                    const badge = document.createElement('span');
+                    badge.classList.add('tracker-badge');
+                    const status = (item.status || '').toLowerCase();
+                    if (status === 'pass') {
+                        badge.classList.add('pass');
+                    } else if (status === 'fail') {
+                        badge.classList.add('fail');
+                    } else {
+                        badge.classList.add('unknown');
+                    }
+                    if (item.tracker) {
+                        badge.dataset.tracker = item.tracker;
+                    }
+                    if (item.reason) {
+                        badge.title = item.reason;
+                    }
+                    const code = document.createElement('span');
+                    code.className = 'tracker-code';
+                    code.textContent = item.tracker || 'Tracker';
+                    badge.appendChild(code);
+
+                    const state = document.createElement('span');
+                    state.className = 'tracker-state';
+                    if (status === 'pass') {
+                        state.textContent = 'Pass';
+                    } else if (status === 'fail') {
+                        state.textContent = 'Fail';
+                    } else {
+                        state.textContent = 'Review';
+                    }
+                    badge.appendChild(state);
+
+                    readinessList.appendChild(badge);
+                });
             }
         }
     }

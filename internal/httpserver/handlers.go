@@ -74,6 +74,7 @@ type workStatusPageData struct {
 	Progress           progressState
 	QueueDepth         int
 	SyncPaused         bool
+	TrackerReadiness   []trackerStatus
 	Flash              *flash
 }
 
@@ -90,6 +91,7 @@ type moviesStatusResponse struct {
 	TotalPages         int               `json:"totalPages"`
 	Total              int               `json:"total"`
 	RadarrAvailable    bool              `json:"radarrAvailable"`
+	TrackerReadiness   []trackerStatus   `json:"trackerReadiness"`
 	RangeStart         int               `json:"rangeStart"`
 	RangeEnd           int               `json:"rangeEnd"`
 	HasNext            bool              `json:"hasNext"`
@@ -271,6 +273,7 @@ func (s *Server) handleWorkStatus(w http.ResponseWriter, r *http.Request) {
 		Progress:           collection.Progress,
 		QueueDepth:         collection.QueueDepth,
 		SyncPaused:         s.isLibrarySyncPaused(),
+		TrackerReadiness:   collection.TrackerReadiness,
 	}
 
 	if statusCode != http.StatusOK {
@@ -345,6 +348,7 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 		TotalPages:         totalPages,
 		Total:              total,
 		RadarrAvailable:    collection.RadarrAvailable,
+		TrackerReadiness:   collection.TrackerReadiness,
 		Error:              apiErr,
 		RangeStart:         rangeStart,
 		RangeEnd:           rangeEnd,
