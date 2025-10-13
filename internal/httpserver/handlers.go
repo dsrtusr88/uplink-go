@@ -991,17 +991,23 @@ func (s *Server) render(w http.ResponseWriter, p page) error {
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	ok, msg := s.testRadarr(r.Context(), false)
+	mediaInfoReady, mediaInfoMsg := s.mediaInfoStatus()
+
 	d := struct {
 		Title              string
 		RadarrConnected    bool
 		RadarrMessage      string
 		MetadataConfigured bool
+		MediaInfoReady     bool
+		MediaInfoMessage   string
 		Flash              *flash
 	}{
 		Title:              "Dashboard",
 		RadarrConnected:    ok,
 		RadarrMessage:      msg,
 		MetadataConfigured: s.analyzer() != nil,
+		MediaInfoReady:     mediaInfoReady,
+		MediaInfoMessage:   mediaInfoMsg,
 	}
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "dashboard.content", Flash: d.Flash, Data: d})
