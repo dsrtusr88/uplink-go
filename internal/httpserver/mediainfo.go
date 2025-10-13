@@ -61,7 +61,7 @@ func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) 
 			continue
 		}
 		summary.Attempted = true
-		info, err := s.lookupMediaInfo(ctx, movie.MovieFile)
+		info, err := s.lookupMediaInfo(ctx, *movie)
 		if err != nil {
 			if summary.Failures == nil {
 				summary.Failures = make(map[int]error)
@@ -76,12 +76,13 @@ func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) 
 	return summary
 }
 
-func (s *Server) lookupMediaInfo(ctx context.Context, file radarr.MovieFile) (radarr.MediaInfo, error) {
+func (s *Server) lookupMediaInfo(ctx context.Context, movie radarr.Movie) (radarr.MediaInfo, error) {
 	runner := s.mediaInfoRunner()
 	if runner == nil {
 		return radarr.MediaInfo{}, errors.New("mediainfo runner unavailable")
 	}
-	path, err := s.resolveMediaPath(file)
+	file := movie.MovieFile
+	path, err := s.resolveMediaPath(movie)
 	if err != nil {
 		return radarr.MediaInfo{}, err
 	}
@@ -126,8 +127,8 @@ func (s *Server) storeMediaInfoCache(key string, info radarr.MediaInfo, err erro
 	s.mediaInfoCacheMu.Unlock()
 }
 
-func (s *Server) resolveMediaPath(file radarr.MovieFile) (string, error) {
-	candidates := s.mediaPathCandidates(file)
+func (s *Server) resolveMediaPath(movie radarr.Movie) (string, error) {
+	candidates := s.mediaPathCandidates(movie)
 	if len(candidates) == 0 {
 		return "", errors.New("no media path candidates")
 	}
@@ -156,18 +157,39 @@ func (s *Server) resolveMediaPath(file radarr.MovieFile) (string, error) {
 	return "", fmt.Errorf("media file not accessible: %s", strings.Join(problems, "; "))
 }
 
-func (s *Server) mediaPathCandidates(file radarr.MovieFile) []string {
+func (s *Server) mediaPathCandidates(movie radarr.Movie) []string {
+	file := movie.MovieFile
 	var candidates []string
+	seen := make(map[string]struct{})
+	addCandidate := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		if _, exists := seen[p]; exists {
+			return
+		}
+		seen[p] = struct{}{}
+		candidates = append(candidates, p)
+	}
+
 	if rel := strings.TrimSpace(file.RelativePath); rel != "" {
-		if root := s.mediaRoot(); root != "" {
-			cleaned := normalizeRelativePath(rel)
-			if cleaned != "" {
-				candidates = append(candidates, filepath.Join(root, cleaned))
+		cleaned := normalizeRelativePath(rel)
+		if cleaned != "" {
+			if root := strings.TrimSpace(s.mediaRoot()); root != "" {
+				if candidate := normalizeAbsolutePath(filepath.Join(root, cleaned)); candidate != "" {
+					addCandidate(candidate)
+				}
+			}
+			if moviePath := normalizeAbsolutePath(movie.Path); moviePath != "" {
+				if candidate := normalizeAbsolutePath(filepath.Join(moviePath, cleaned)); candidate != "" {
+					addCandidate(candidate)
+				}
 			}
 		}
 	}
 	if abs := normalizeAbsolutePath(file.Path); abs != "" {
-		candidates = append(candidates, abs)
+		addCandidate(abs)
 	}
 	return candidates
 }
