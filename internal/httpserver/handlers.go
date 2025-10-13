@@ -32,8 +32,9 @@ type page struct {
 }
 
 type subnavItem struct {
-	Label string
-	Href  string
+	Label  string
+	Href   string
+	Active bool
 }
 
 type progressState struct {
@@ -184,13 +185,81 @@ type settingsPageData struct {
 	UploadAssistantUserArgs string
 	UploadAssistantBuilder  []uploadAssistantBuilderSection
 	Flash                   *flash
+	ActiveSection           string
 }
 
-var settingsSubnavItems = []subnavItem{
-	{Label: "Radarr Configuration", Href: "/settings#radarr-settings"},
-	{Label: "Upload Assistant", Href: "/settings#upload-assistant-settings"},
-	{Label: "Config Builder", Href: "/settings#upload-assistant-builder"},
-	{Label: "user_args.json", Href: "/settings#upload-assistant-user-args"},
+const (
+	settingsSectionRadarr          = "radarr"
+	settingsSectionUploadAssistant = "upload-assistant"
+	settingsSectionConfigBuilder   = "config-builder"
+	settingsSectionUserArgs        = "user-args"
+)
+
+func normalizeSettingsSection(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case settingsSectionUploadAssistant, "uploadassistant", "upload_assistant":
+		return settingsSectionUploadAssistant
+	case settingsSectionConfigBuilder, "configbuilder", "config_builder":
+		return settingsSectionConfigBuilder
+	case settingsSectionUserArgs, "userargs", "user_args":
+		return settingsSectionUserArgs
+	case settingsSectionRadarr:
+		return settingsSectionRadarr
+	default:
+		return settingsSectionRadarr
+	}
+}
+
+func settingsSubnav(active string) []subnavItem {
+	activeSection := normalizeSettingsSection(active)
+	sections := []struct {
+		label   string
+		section string
+	}{
+		{label: "Radarr Configuration", section: settingsSectionRadarr},
+		{label: "Upload Assistant", section: settingsSectionUploadAssistant},
+		{label: "Config Builder", section: settingsSectionConfigBuilder},
+		{label: "user_args.json", section: settingsSectionUserArgs},
+	}
+
+	items := make([]subnavItem, 0, len(sections))
+	for _, entry := range sections {
+		items = append(items, subnavItem{
+			Label:  entry.label,
+			Href:   "/settings?section=" + entry.section,
+			Active: entry.section == activeSection,
+		})
+	}
+	return items
+}
+
+func newSettingsPageData(cfg config.Config, entries []config.UploadAssistantEntry, active string, flash *flash) settingsPageData {
+	entryViews := makeUploadAssistantEntryViews(entries)
+	nextIdx := len(entryViews)
+	return settingsPageData{
+		Title:                   "Settings",
+		RadarrURL:               cfg.RadarrURL,
+		RadarrKey:               cfg.RadarrKey,
+		TMDBKey:                 cfg.TMDBKey,
+		OMDBKey:                 cfg.OMDBKey,
+		IMDbKey:                 cfg.IMDbKey,
+		MediaInfoPath:           cfg.MediaInfoPath,
+		MediaRoot:               cfg.MediaRoot,
+		IncludeMonitored:        cfg.IncludeMonitored,
+		IncludeMissing:          cfg.IncludeMissing,
+		IncludeExisting:         cfg.IncludeExisting,
+		IncludeUnmonitored:      cfg.IncludeUnmonitored,
+		UploadAssistantEnabled:  cfg.UploadAssistantEnabled,
+		UploadAssistantPython:   cfg.UploadAssistantPython,
+		UploadAssistantWorkDir:  cfg.UploadAssistantWorkDir,
+		UploadAssistantEntries:  entryViews,
+		UploadAssistantTypes:    uploadAssistantTypeOptions(),
+		UploadAssistantNextIdx:  nextIdx,
+		UploadAssistantUserArgs: cfg.UploadAssistantUserArgs,
+		UploadAssistantBuilder:  uploadAssistantBuilderSections,
+		Flash:                   flash,
+		ActiveSection:           normalizeSettingsSection(active),
+	}
 }
 
 func makeUploadAssistantEntryViews(entries []config.UploadAssistantEntry) []uploadAssistantEntryView {
@@ -1244,33 +1313,11 @@ func preservedQueryParams(q url.Values) []queryParam {
 // -- Settings (GET/POST) --
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
+	section := normalizeSettingsSection(r.URL.Query().Get("section"))
 	cfg := s.configCopy()
-	entryViews := makeUploadAssistantEntryViews(cfg.UploadAssistantEntries)
-	nextIdx := len(entryViews)
-	d := settingsPageData{
-		Title:                   "Settings",
-		RadarrURL:               cfg.RadarrURL,
-		RadarrKey:               cfg.RadarrKey,
-		TMDBKey:                 cfg.TMDBKey,
-		OMDBKey:                 cfg.OMDBKey,
-		IMDbKey:                 cfg.IMDbKey,
-		MediaInfoPath:           cfg.MediaInfoPath,
-		MediaRoot:               cfg.MediaRoot,
-		IncludeMonitored:        cfg.IncludeMonitored,
-		IncludeUnmonitored:      cfg.IncludeUnmonitored,
-		IncludeMissing:          cfg.IncludeMissing,
-		IncludeExisting:         cfg.IncludeExisting,
-		UploadAssistantEnabled:  cfg.UploadAssistantEnabled,
-		UploadAssistantPython:   cfg.UploadAssistantPython,
-		UploadAssistantWorkDir:  cfg.UploadAssistantWorkDir,
-		UploadAssistantEntries:  entryViews,
-		UploadAssistantTypes:    uploadAssistantTypeOptions(),
-		UploadAssistantNextIdx:  nextIdx,
-		UploadAssistantUserArgs: cfg.UploadAssistantUserArgs,
-		UploadAssistantBuilder:  uploadAssistantBuilderSections,
-	}
+	d := newSettingsPageData(cfg, cfg.UploadAssistantEntries, section, nil)
 
-	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnavItems})
+	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 	if renderErr != nil {
 		http.Error(w, renderErr.Error(), http.StatusInternalServerError)
 		return
@@ -1278,182 +1325,179 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
-	parseErr := r.ParseForm()
-	if parseErr != nil {
+	if err := r.ParseForm(); err != nil {
 		http.Error(w, "unable to parse form", http.StatusBadRequest)
 		return
 	}
 
-	radarrURL := strings.TrimSpace(r.FormValue("radarr_url"))
-	radarrKey := strings.TrimSpace(r.FormValue("radarr_apikey"))
-	tmdbKey := strings.TrimSpace(r.FormValue("tmdb_apikey"))
-	omdbKey := strings.TrimSpace(r.FormValue("omdb_apikey"))
-	imdbKey := strings.TrimSpace(r.FormValue("imdb_apikey"))
-	mediaInfoPath := strings.TrimSpace(r.FormValue("mediainfo_path"))
-	mediaRoot := strings.TrimSpace(r.FormValue("media_root"))
-	includeMonitored := r.FormValue("include_monitored") != ""
-	includeUnmonitored := r.FormValue("include_unmonitored") != ""
-	includeMissing := r.FormValue("include_missing") != ""
-	includeExisting := r.FormValue("include_existing") != ""
-	uaEnabled := r.FormValue("ua_enabled") != ""
-	uaPython := strings.TrimSpace(r.FormValue("ua_python"))
-	uaWorkDir := strings.TrimSpace(r.FormValue("ua_workdir"))
-	normalizeMultiline := func(raw string) string {
-		if raw == "" {
-			return ""
+	section := normalizeSettingsSection(r.FormValue("section"))
+	cfg := s.configCopy()
+
+	switch section {
+	case settingsSectionRadarr:
+		radarrURL := strings.TrimSpace(r.FormValue("radarr_url"))
+		radarrKey := strings.TrimSpace(r.FormValue("radarr_apikey"))
+		tmdbKey := strings.TrimSpace(r.FormValue("tmdb_apikey"))
+		omdbKey := strings.TrimSpace(r.FormValue("omdb_apikey"))
+		imdbKey := strings.TrimSpace(r.FormValue("imdb_apikey"))
+		mediaInfoPath := strings.TrimSpace(r.FormValue("mediainfo_path"))
+		mediaRoot := strings.TrimSpace(r.FormValue("media_root"))
+		includeMonitored := r.FormValue("include_monitored") != ""
+		includeUnmonitored := r.FormValue("include_unmonitored") != ""
+		includeMissing := r.FormValue("include_missing") != ""
+		includeExisting := r.FormValue("include_existing") != ""
+
+		saveErr := s.updateConfig(func(cfg *config.Config) {
+			cfg.RadarrURL = radarrURL
+			cfg.RadarrKey = radarrKey
+			cfg.TMDBKey = tmdbKey
+			cfg.OMDBKey = omdbKey
+			cfg.IMDbKey = imdbKey
+			cfg.MediaInfoPath = mediaInfoPath
+			cfg.MediaRoot = strings.TrimSpace(mediaRoot)
+			cfg.IncludeMonitored = includeMonitored
+			cfg.IncludeUnmonitored = includeUnmonitored
+			cfg.IncludeMissing = includeMissing
+			cfg.IncludeExisting = includeExisting
+		})
+		if saveErr != nil {
+			http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
+			return
 		}
-		n := strings.ReplaceAll(raw, "\r\n", "\n")
-		n = strings.TrimRight(n, "\n")
-		return n
-	}
-	uaUserArgs := normalizeMultiline(r.FormValue("ua_user_args"))
 
-	effectivePython := uaPython
-	if effectivePython == "" {
-		effectivePython = config.DefaultUploadAssistantPython
-	}
-	effectiveWorkDir := uaWorkDir
-	if effectiveWorkDir == "" {
-		effectiveWorkDir = config.DefaultUploadAssistantWorkDir
-	}
+		ok, msg := s.testRadarr(r.Context(), true)
 
-	uaEntries, entriesErr := parseUploadAssistantEntries(r.PostForm)
-	if entriesErr != nil {
-		entryViews := makeUploadAssistantEntryViews(uaEntries)
-		d := settingsPageData{
-			Title:                   "Settings",
-			RadarrURL:               radarrURL,
-			RadarrKey:               radarrKey,
-			TMDBKey:                 tmdbKey,
-			OMDBKey:                 omdbKey,
-			IMDbKey:                 imdbKey,
-			MediaInfoPath:           mediaInfoPath,
-			MediaRoot:               mediaRoot,
-			IncludeMonitored:        includeMonitored,
-			IncludeUnmonitored:      includeUnmonitored,
-			IncludeMissing:          includeMissing,
-			IncludeExisting:         includeExisting,
-			UploadAssistantEnabled:  uaEnabled,
-			UploadAssistantPython:   effectivePython,
-			UploadAssistantWorkDir:  effectiveWorkDir,
-			UploadAssistantEntries:  entryViews,
-			UploadAssistantTypes:    uploadAssistantTypeOptions(),
-			UploadAssistantNextIdx:  len(entryViews),
-			UploadAssistantUserArgs: uaUserArgs,
-			UploadAssistantBuilder:  uploadAssistantBuilderSections,
-			Flash: &flash{
+		flashType := "success"
+		if !ok {
+			flashType = "warning"
+			if radarrURL != "" && radarrKey != "" {
+				flashType = "error"
+			}
+		}
+
+		updated := s.configCopy()
+		d := newSettingsPageData(updated, updated.UploadAssistantEntries, section, &flash{
+			Kind:    flashType,
+			Message: "Radarr settings saved. " + msg,
+		})
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
+		if renderErr != nil {
+			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		}
+		return
+
+	case settingsSectionUploadAssistant:
+		uaEnabled := r.FormValue("ua_enabled") != ""
+		uaPython := strings.TrimSpace(r.FormValue("ua_python"))
+		uaWorkDir := strings.TrimSpace(r.FormValue("ua_workdir"))
+
+		effectivePython := uaPython
+		if effectivePython == "" {
+			effectivePython = config.DefaultUploadAssistantPython
+		}
+		effectiveWorkDir := uaWorkDir
+		if effectiveWorkDir == "" {
+			effectiveWorkDir = config.DefaultUploadAssistantWorkDir
+		}
+
+		saveErr := s.updateConfig(func(cfg *config.Config) {
+			cfg.UploadAssistantEnabled = uaEnabled
+			cfg.UploadAssistantPython = effectivePython
+			cfg.UploadAssistantWorkDir = effectiveWorkDir
+		})
+		if saveErr != nil {
+			http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		updated := s.configCopy()
+		d := newSettingsPageData(updated, updated.UploadAssistantEntries, section, &flash{
+			Kind:    "success",
+			Message: "Upload Assistant settings saved.",
+		})
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
+		if renderErr != nil {
+			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		}
+		return
+
+	case settingsSectionConfigBuilder:
+		uaEntries, entriesErr := parseUploadAssistantEntries(r.PostForm)
+		if entriesErr != nil {
+			d := newSettingsPageData(cfg, uaEntries, section, &flash{
 				Kind:    "error",
 				Message: "Invalid Upload Assistant entry: " + entriesErr.Error(),
-			},
+			})
+			renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
+			if renderErr != nil {
+				http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+			}
+			return
 		}
-		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnavItems})
-		if renderErr != nil {
-			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
-		}
-		return
-	}
 
-	if _, buildErr := config.BuildUploadAssistantConfig(uaEntries); buildErr != nil {
-		entryViews := makeUploadAssistantEntryViews(uaEntries)
-		d := settingsPageData{
-			Title:                   "Settings",
-			RadarrURL:               radarrURL,
-			RadarrKey:               radarrKey,
-			TMDBKey:                 tmdbKey,
-			OMDBKey:                 omdbKey,
-			IMDbKey:                 imdbKey,
-			MediaInfoPath:           mediaInfoPath,
-			MediaRoot:               mediaRoot,
-			IncludeMonitored:        includeMonitored,
-			IncludeUnmonitored:      includeUnmonitored,
-			IncludeMissing:          includeMissing,
-			IncludeExisting:         includeExisting,
-			UploadAssistantEnabled:  uaEnabled,
-			UploadAssistantPython:   effectivePython,
-			UploadAssistantWorkDir:  effectiveWorkDir,
-			UploadAssistantEntries:  entryViews,
-			UploadAssistantTypes:    uploadAssistantTypeOptions(),
-			UploadAssistantNextIdx:  len(entryViews),
-			UploadAssistantUserArgs: uaUserArgs,
-			UploadAssistantBuilder:  uploadAssistantBuilderSections,
-			Flash: &flash{
+		if _, buildErr := config.BuildUploadAssistantConfig(uaEntries); buildErr != nil {
+			d := newSettingsPageData(cfg, uaEntries, section, &flash{
 				Kind:    "error",
 				Message: "Upload Assistant config is invalid: " + buildErr.Error(),
-			},
+			})
+			renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
+			if renderErr != nil {
+				http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+			}
+			return
 		}
-		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnavItems})
+
+		saveErr := s.updateConfig(func(cfg *config.Config) {
+			cfg.UploadAssistantEntries = uaEntries
+			cfg.UploadAssistantConfig = ""
+		})
+		if saveErr != nil {
+			http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		updated := s.configCopy()
+		d := newSettingsPageData(updated, updated.UploadAssistantEntries, section, &flash{
+			Kind:    "success",
+			Message: "Upload Assistant config builder saved.",
+		})
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
+		if renderErr != nil {
+			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		}
+		return
+
+	case settingsSectionUserArgs:
+		normalizeMultiline := func(raw string) string {
+			if raw == "" {
+				return ""
+			}
+			n := strings.ReplaceAll(raw, "\r\n", "\n")
+			n = strings.TrimRight(n, "\n")
+			return n
+		}
+		uaUserArgs := normalizeMultiline(r.FormValue("ua_user_args"))
+
+		saveErr := s.updateConfig(func(cfg *config.Config) {
+			cfg.UploadAssistantUserArgs = uaUserArgs
+		})
+		if saveErr != nil {
+			http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		updated := s.configCopy()
+		d := newSettingsPageData(updated, updated.UploadAssistantEntries, section, &flash{
+			Kind:    "success",
+			Message: "user_args.json overrides saved.",
+		})
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
 		}
 		return
 	}
 
-	saveErr := s.updateConfig(func(cfg *config.Config) {
-		cfg.RadarrURL = radarrURL
-		cfg.RadarrKey = radarrKey
-		cfg.TMDBKey = tmdbKey
-		cfg.OMDBKey = omdbKey
-		cfg.IMDbKey = imdbKey
-		cfg.MediaInfoPath = mediaInfoPath
-		cfg.MediaRoot = strings.TrimSpace(mediaRoot)
-		cfg.IncludeMonitored = includeMonitored
-		cfg.IncludeUnmonitored = includeUnmonitored
-		cfg.IncludeMissing = includeMissing
-		cfg.IncludeExisting = includeExisting
-		cfg.UploadAssistantEnabled = uaEnabled
-		cfg.UploadAssistantPython = effectivePython
-		cfg.UploadAssistantWorkDir = effectiveWorkDir
-		cfg.UploadAssistantEntries = uaEntries
-		cfg.UploadAssistantConfig = ""
-		cfg.UploadAssistantUserArgs = uaUserArgs
-	})
-	if saveErr != nil {
-		http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
-		return
-	}
-
-	ok, msg := s.testRadarr(r.Context(), true)
-
-	flashType := "success"
-	if !ok {
-		flashType = "warning"
-		if radarrURL != "" && radarrKey != "" {
-			flashType = "error"
-		}
-	}
-
-	entryViews := makeUploadAssistantEntryViews(uaEntries)
-	updated := s.configCopy()
-	d := settingsPageData{
-		Title:                   "Settings",
-		RadarrURL:               updated.RadarrURL,
-		RadarrKey:               updated.RadarrKey,
-		TMDBKey:                 updated.TMDBKey,
-		OMDBKey:                 updated.OMDBKey,
-		IMDbKey:                 updated.IMDbKey,
-		MediaInfoPath:           updated.MediaInfoPath,
-		MediaRoot:               updated.MediaRoot,
-		IncludeMonitored:        updated.IncludeMonitored,
-		IncludeUnmonitored:      updated.IncludeUnmonitored,
-		IncludeMissing:          updated.IncludeMissing,
-		IncludeExisting:         updated.IncludeExisting,
-		UploadAssistantEnabled:  updated.UploadAssistantEnabled,
-		UploadAssistantPython:   updated.UploadAssistantPython,
-		UploadAssistantWorkDir:  updated.UploadAssistantWorkDir,
-		UploadAssistantEntries:  entryViews,
-		UploadAssistantTypes:    uploadAssistantTypeOptions(),
-		UploadAssistantNextIdx:  len(entryViews),
-		UploadAssistantUserArgs: uaUserArgs,
-		UploadAssistantBuilder:  uploadAssistantBuilderSections,
-		Flash: &flash{
-			Kind:    flashType,
-			Message: "Settings saved. " + msg,
-		},
-	}
-
-	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnavItems})
-	if renderErr != nil {
-		http.Error(w, renderErr.Error(), http.StatusInternalServerError)
-		return
-	}
+	// Fallback to Radarr section if an unknown section was posted.
+	http.Redirect(w, r, "/settings?section="+settingsSectionRadarr, http.StatusSeeOther)
 }
