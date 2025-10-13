@@ -102,15 +102,20 @@ type uploadAssistantBuilderSection struct {
 
 var uploadAssistantBuilderSections = loadUploadAssistantBuilderSections()
 
-var uploadAssistantBasePath = computeUploadAssistantBasePath()
-var uploadAssistantTrackerAliases = loadUploadAssistantTrackerAliases()
+var uploadAssistantExampleConfigPath = defaultUploadAssistantExampleConfigPath()
 
-func computeUploadAssistantBasePath() string {
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		return filepath.Join("third_party", "upload-assistant")
+func defaultUploadAssistantExampleConfigPath() string {
+	rel := filepath.Join("third_party", "upload-assistant", "data", "example-config.py")
+	if _, err := os.Stat(rel); err == nil {
+		return rel
 	}
-	return filepath.Clean(filepath.Join(filepath.Dir(filename), "..", "..", "third_party", "upload-assistant"))
+	if _, file, _, ok := runtime.Caller(0); ok {
+		abs := filepath.Join(filepath.Dir(file), "..", "..", rel)
+		if _, err := os.Stat(abs); err == nil {
+			return abs
+		}
+	}
+	return rel
 }
 
 func loadUploadAssistantBuilderSections() []uploadAssistantBuilderSection {
@@ -143,7 +148,213 @@ func parseUploadAssistantExampleConfig() ([]uploadAssistantBuilderSection, error
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("scan example config: %w", err)
 	}
-	return parser.builderSections(), nil
+	return transformExampleConfigSections(parser.builderSections()), nil
+}
+
+func transformExampleConfigSections(sections []uploadAssistantBuilderSection) []uploadAssistantBuilderSection {
+	for i := range sections {
+		section := &sections[i]
+		if section.Label == "DEFAULT" {
+			groupDefaultSection(section)
+		}
+	}
+	return sections
+}
+
+func groupDefaultSection(section *uploadAssistantBuilderSection) {
+	if len(section.Entries) == 0 {
+		return
+	}
+
+	type defaultGroup struct {
+		name        string
+		description string
+		match       func(uploadAssistantBuilderEntry) bool
+	}
+
+	hasPrefix := func(key string, prefixes ...string) bool {
+		key = strings.ToLower(key)
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(key, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+
+	contains := func(text string, terms ...string) bool {
+		text = strings.ToLower(text)
+		for _, term := range terms {
+			if strings.Contains(text, term) {
+				return true
+			}
+		}
+		return false
+	}
+
+	groups := []defaultGroup{
+		{
+			name:        "Basic preferences",
+			description: "Answer core prompts and defaults before configuring services or trackers.",
+			match: func(entry uploadAssistantBuilderEntry) bool {
+				switch strings.ToLower(entry.Key) {
+				case "update_notification",
+					"verbose_notification",
+					"default_torrent_client",
+					"sfx_on_prompt",
+					"tracker_pass_checks",
+					"use_largest_playlist",
+					"keep_images",
+					"only_id":
+					return true
+				}
+				return false
+			},
+		},
+		{
+			name:        "Metadata & discovery APIs",
+			description: "Connect Upload Assistant to TMDB, TVDB, Sonarr, Radarr, and other metadata sources.",
+			match: func(entry uploadAssistantBuilderEntry) bool {
+				key := strings.ToLower(entry.Key)
+				if hasPrefix(key, "img_host", "imgbb", "ptpimg", "lensdump", "ptscreens", "onlyimage", "dalexni", "passtheima", "zipline") {
+					return false
+				}
+				if strings.HasSuffix(key, "_api") || strings.HasSuffix(key, "_token") {
+					return true
+				}
+				if strings.HasSuffix(key, "_url") && (strings.HasPrefix(key, "sonarr_") || strings.HasPrefix(key, "radarr_")) {
+					return true
+				}
+				if hasPrefix(key, "sonarr_", "radarr_", "bluray_") {
+					return true
+				}
+				switch key {
+				case "tmdb_api",
+					"tvdb_api",
+					"tvdb_token",
+					"btn_api",
+					"use_sonarr",
+					"use_radarr",
+					"ping_unit3d",
+					"get_bluray_info",
+					"add_bluray_link",
+					"use_bluray_images",
+					"bluray_image_size",
+					"bluray_score",
+					"bluray_single_score",
+					"sonarr_url",
+					"sonarr_api_key",
+					"radarr_url",
+					"radarr_api_key":
+					return true
+				}
+				return false
+			},
+		},
+		{
+			name:        "Image hosting",
+			description: "Choose preferred image hosts and provide their API credentials.",
+			match: func(entry uploadAssistantBuilderEntry) bool {
+				return hasPrefix(entry.Key, "img_host", "imgbb", "ptpimg", "lensdump", "ptscreens", "onlyimage", "dalexni", "passtheima", "zipline")
+			},
+		},
+		{
+			name:        "Screenshots & visuals",
+			description: "Control logos, screenshots, tonemapping, and how descriptions are presented.",
+			match: func(entry uploadAssistantBuilderEntry) bool {
+				key := strings.ToLower(entry.Key)
+				if hasPrefix(key, "img_host", "imgbb", "ptpimg", "lensdump", "ptscreens", "onlyimage", "dalexni", "passtheima", "zipline") {
+					return false
+				}
+				if contains(key, "logo", "episode", "screen", "thumb", "thumbnail", "frame", "overlay", "tone", "ffmpeg", "tonemap", "description", "optimize", "tonemapped", "charlimit", "filelimit", "process", "thread", "placebo") {
+					return true
+				}
+				switch key {
+				case "algorithm", "desat":
+					return true
+				}
+				return false
+			},
+		},
+		{
+			name:        "Automation & clients",
+			description: "Decide how Upload Assistant coordinates with torrent clients and local libraries.",
+			match: func(entry uploadAssistantBuilderEntry) bool {
+				key := strings.ToLower(entry.Key)
+				if hasPrefix(key, "emby_") {
+					return true
+				}
+				switch key {
+				case "mkbrr",
+					"mkbrr_threads",
+					"user_overrides",
+					"skip_auto_torrent",
+					"keep_meta",
+					"print_tracker_messages",
+					"print_tracker_links":
+					return true
+				}
+				return false
+			},
+		},
+		{
+			name:        "Search & request checks",
+			description: "Control automated request lookups and duplicate checking before uploading.",
+			match: func(entry uploadAssistantBuilderEntry) bool {
+				switch strings.ToLower(entry.Key) {
+				case "search_requests", "check_predb", "prefer_max_16_torrent":
+					return true
+				}
+				return false
+			},
+		},
+	}
+
+	grouped := make([]uploadAssistantBuilderSubsection, len(groups))
+	used := make([]bool, len(groups))
+	fallback := uploadAssistantBuilderSubsection{
+		Name:        "Additional defaults",
+		Description: "Settings that do not yet belong to another guided group.",
+	}
+
+	for _, entry := range section.Entries {
+		matched := false
+		for i, group := range groups {
+			if group.match(entry) {
+				if !used[i] {
+					grouped[i].Name = group.name
+					grouped[i].Description = group.description
+					used[i] = true
+				}
+				copy := entry
+				copy.Subsection = group.name
+				grouped[i].Entries = append(grouped[i].Entries, copy)
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			copy := entry
+			copy.Subsection = fallback.Name
+			fallback.Entries = append(fallback.Entries, copy)
+		}
+	}
+
+	section.Entries = nil
+	existing := section.Subsections
+	section.Subsections = nil
+	for i := range groups {
+		if !used[i] {
+			continue
+		}
+		section.Subsections = append(section.Subsections, grouped[i])
+	}
+	if len(fallback.Entries) > 0 {
+		section.Subsections = append(section.Subsections, fallback)
+	}
+	if len(existing) > 0 {
+		section.Subsections = append(section.Subsections, existing...)
+	}
 }
 
 func loadUploadAssistantTrackerAliases() map[string]string {
