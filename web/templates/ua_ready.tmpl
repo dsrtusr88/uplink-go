@@ -1,0 +1,305 @@
+{{define "uaready.content"}}
+<div class="card" id="ua-ready-card">
+    <h2>Library ready for UA</h2>
+    <div class="ua-ready-summary">
+        <div><span class="muted">Last scan:</span> {{if .LastScan}}{{.LastScan}}{{else}}Never{{end}}</div>
+        <div><span class="muted">Next scan:</span> {{if .NextScan}}{{.NextScan}}{{else}}Ready when available{{end}}</div>
+    </div>
+    <div class="button-group">
+        <button type="button" id="ua-ready-scan">Scan library</button>
+    </div>
+    {{if .ScanError}}
+    <div class="flash warning" id="ua-ready-scan-error">{{.ScanError}}</div>
+    {{end}}
+    {{if not .HasRunner}}
+    <div class="flash warning">Upload Assistant runner is disabled. Enable it in Settings before launching jobs.</div>
+    {{end}}
+    <p class="muted" id="ua-ready-message" {{if not .Message}}style="display:none;"{{end}}>{{.Message}}</p>
+    <div class="muted" id="ua-ready-empty" {{if .Entries}}style="display:none;"{{end}}>No tracker-ready titles found.</div>
+    <div style="overflow-x:auto;" id="ua-ready-table-wrapper" {{if not .Entries}}style="display:none;"{{end}}>
+        <table>
+            <thead>
+                <tr>
+                    <th>Title</th>
+                    <th>Trackers</th>
+                    <th>Availability</th>
+                    <th>Notes</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {{range .Entries}}
+                <tr>
+                    <td>
+                        <div>
+                            {{if .Movie.RadarrLink}}<a class="title-link" href="{{.Movie.RadarrLink}}" target="_blank" rel="noopener">{{.Movie.Title}}</a>{{else}}{{.Movie.Title}}{{end}}
+                        </div>
+                        {{if gt .Movie.Year 0}}<div class="muted">{{.Movie.Year}}</div>{{end}}
+                        {{if .FilePath}}<div class="muted ua-path">{{.FilePath}}</div>{{else if .RelativePath}}<div class="muted ua-path">{{.RelativePath}}</div>{{end}}
+                    </td>
+                    <td>
+                        <div class="ua-tracker-list">
+                            {{range .Trackers}}
+                            <div class="ua-tracker-item">
+                                <div>{{template "movies.trackerBadge" .QA}}</div>
+                            </div>
+                            {{end}}
+                        </div>
+                    </td>
+                    <td>
+                        <div class="ua-availability-list">
+                            {{range .Trackers}}
+                            <span class="availability-tag {{.Availability.Status}}" title="{{if .Availability.Detail}}{{.Availability.Detail}}{{end}}">
+                                {{if eq .Availability.Status "missing"}}Missing{{else if eq .Availability.Status "exists_weaker"}}Existing (weaker){{else if eq .Availability.Status "exists_better"}}Existing (better){{else}}Unknown{{end}}
+                                · {{.Name}}
+                            </span>
+                            {{end}}
+                        </div>
+                    </td>
+                    <td>
+                        {{if .Notes}}
+                        <div class="warnings">
+                            {{range .Notes}}<span>⚠ {{.}}</span>{{end}}
+                        </div>
+                        {{else}}
+                        <span class="muted">None</span>
+                        {{end}}
+                    </td>
+                    <td>
+                        <div class="ua-actions">
+                            <label class="muted">Tracker</label>
+                            <select class="ua-tracker-select">
+                                {{range .Trackers}}
+                                <option value="{{.Name}}">{{.Name}}</option>
+                                {{end}}
+                            </select>
+                            <button type="button" class="button-secondary button-small ua-launch" data-movie-id="{{.Movie.ID}}" data-movie-title="{{.Movie.Title}}">Launch UA</button>
+                        </div>
+                    </td>
+                </tr>
+                {{end}}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+{{if .Jobs}}
+<div class="card">
+    <h3>Active Upload Assistant jobs</h3>
+    <div class="ua-job-list">
+        {{range .Jobs}}
+        <div class="ua-job-item">
+            <div class="ua-job-header">
+                <strong>{{.ID}}</strong>
+                <span class="badge {{if eq .Status "running"}}info{{else if eq .Status "succeeded"}}success{{else if eq .Status "failed"}}error{{else}}warning{{end}}">{{.Status}}</span>
+            </div>
+            <div class="muted ua-job-path">{{.Path}}</div>
+            <div class="muted">Started {{.Started.Format "Jan 2 15:04"}}</div>
+            {{if .ExitError}}<div class="warnings"><span>{{.ExitError}}</span></div>{{end}}
+            <button type="button" class="button-secondary button-small ua-open-console" data-job-id="{{.ID}}">Open console</button>
+        </div>
+        {{end}}
+    </div>
+</div>
+{{end}}
+
+<div class="ua-console" id="ua-console-modal" aria-hidden="true">
+    <div class="ua-console-panel">
+        <div class="ua-console-header">
+            <div>
+                <div id="ua-console-title">Upload Assistant Console</div>
+                <div class="muted" id="ua-console-status"></div>
+            </div>
+            <button type="button" class="button-secondary button-small" id="ua-console-close">Close</button>
+        </div>
+        <pre id="ua-console-output" class="ua-console-log"></pre>
+        <form id="ua-console-form">
+            <input type="text" id="ua-console-input" placeholder="Type a response…" autocomplete="off">
+            <button type="submit" class="button-secondary button-small">Send</button>
+        </form>
+    </div>
+</div>
+
+<script>
+(function() {
+    const scanButton = document.getElementById('ua-ready-scan');
+    const messageEl = document.getElementById('ua-ready-message');
+    const emptyEl = document.getElementById('ua-ready-empty');
+    const tableWrapper = document.getElementById('ua-ready-table-wrapper');
+    const modal = document.getElementById('ua-console-modal');
+    const modalTitle = document.getElementById('ua-console-title');
+    const modalStatus = document.getElementById('ua-console-status');
+    const modalOutput = document.getElementById('ua-console-output');
+    const modalClose = document.getElementById('ua-console-close');
+    const modalForm = document.getElementById('ua-console-form');
+    const modalInput = document.getElementById('ua-console-input');
+
+    let activeSource = null;
+    let activeJobId = '';
+
+    function setMessage(msg) {
+        if (!messageEl) {
+            return;
+        }
+        if (msg) {
+            messageEl.textContent = msg;
+            messageEl.style.display = '';
+        } else {
+            messageEl.style.display = 'none';
+        }
+    }
+
+    async function postJSON(url, payload) {
+        const response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload || {})
+        });
+        if (!response.ok) {
+            let message = 'Request failed';
+            try {
+                const data = await response.json();
+                if (data && data.error) {
+                    message = data.error;
+                }
+            } catch (err) {
+                // ignore
+            }
+            throw new Error(message);
+        }
+        try {
+            return await response.json();
+        } catch (err) {
+            return {};
+        }
+    }
+
+    if (scanButton) {
+        scanButton.addEventListener('click', async () => {
+            scanButton.disabled = true;
+            scanButton.textContent = 'Scanning…';
+            try {
+                await postJSON('/api/upload-assistant/ready/scan', {});
+                setMessage('Scan complete. Refreshing…');
+                window.setTimeout(() => window.location.reload(), 800);
+            } catch (err) {
+                setMessage(err.message || 'Scan failed');
+            } finally {
+                scanButton.disabled = false;
+                scanButton.textContent = 'Scan library';
+            }
+        });
+    }
+
+    function openConsole(jobId, title) {
+        if (!modal) {
+            return;
+        }
+        if (activeSource) {
+            activeSource.close();
+            activeSource = null;
+        }
+        activeJobId = jobId;
+        modalTitle.textContent = title || `Job ${jobId}`;
+        modalStatus.textContent = 'Connecting…';
+        modalOutput.textContent = '';
+        modal.classList.add('open');
+        modal.setAttribute('aria-hidden', 'false');
+        modalInput.value = '';
+        modalInput.focus();
+
+        activeSource = new EventSource(`/api/upload-assistant/jobs/${jobId}/stream`);
+        activeSource.onmessage = (event) => {
+            try {
+                const data = JSON.parse(event.data);
+                const line = `[${data.timestamp}] [${data.stream}] ${data.message || data.status}`;
+                modalOutput.textContent += line + '\n';
+                modalOutput.scrollTop = modalOutput.scrollHeight;
+                if (data.status) {
+                    modalStatus.textContent = data.status;
+                }
+            } catch (err) {
+                // ignore malformed events
+            }
+        };
+        activeSource.onerror = () => {
+            modalStatus.textContent = 'Disconnected';
+            if (activeSource) {
+                activeSource.close();
+                activeSource = null;
+            }
+        };
+    }
+
+    function closeConsole() {
+        if (activeSource) {
+            activeSource.close();
+            activeSource = null;
+        }
+        activeJobId = '';
+        modal.classList.remove('open');
+        modal.setAttribute('aria-hidden', 'true');
+    }
+
+    if (modalClose) {
+        modalClose.addEventListener('click', closeConsole);
+    }
+    if (modal) {
+        modal.addEventListener('click', (event) => {
+            if (event.target === modal) {
+                closeConsole();
+            }
+        });
+    }
+    if (modalForm) {
+        modalForm.addEventListener('submit', async (event) => {
+            event.preventDefault();
+            const message = modalInput.value.trim();
+            if (!message || !activeJobId) {
+                return;
+            }
+            try {
+                await postJSON(`/api/upload-assistant/jobs/${activeJobId}/input`, { message });
+                modalInput.value = '';
+            } catch (err) {
+                modalStatus.textContent = err.message || 'Failed to send input';
+            }
+        });
+    }
+
+    document.querySelectorAll('.ua-launch').forEach((button) => {
+        button.addEventListener('click', async () => {
+            const movieId = parseInt(button.dataset.movieId || '', 10);
+            if (!Number.isFinite(movieId) || movieId <= 0) {
+                return;
+            }
+            const row = button.closest('tr');
+            const select = row ? row.querySelector('.ua-tracker-select') : null;
+            const tracker = select ? select.value : '';
+            const original = button.textContent;
+            button.disabled = true;
+            button.textContent = 'Starting…';
+            try {
+                const payload = await postJSON('/api/upload-assistant/jobs', { movieId, tracker });
+                openConsole(payload.id, button.dataset.movieTitle || `Job ${payload.id}`);
+            } catch (err) {
+                setMessage(err.message || 'Failed to start Upload Assistant job');
+            } finally {
+                button.disabled = false;
+                button.textContent = original;
+            }
+        });
+    });
+
+    document.querySelectorAll('.ua-open-console').forEach((button) => {
+        button.addEventListener('click', () => {
+            const jobId = button.dataset.jobId;
+            if (!jobId) {
+                return;
+            }
+            openConsole(jobId, `Job ${jobId}`);
+        });
+    });
+})();
+</script>
+{{end}}

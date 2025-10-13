@@ -39,8 +39,11 @@ type movieRow struct {
 	RetryETA   string        `json:"retryEta"`
 	LastCheck  string        `json:"lastCheck"`
 	RadarrLink string        `json:"radarrLink"`
+	FilePath   string        `json:"filePath,omitempty"`
+	Relative   string        `json:"relativePath,omitempty"`
 	BHD        trackerStatus `json:"bhd"`
 	ATH        trackerStatus `json:"ath"`
+	RawMovie   *radarr.Movie `json:"-"`
 }
 
 type moviesCollection struct {
@@ -134,6 +137,14 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 			Genres:  append([]string(nil), m.Genres...),
 			HasFile: m.HasFile,
 		}
+		if rel := strings.TrimSpace(m.MovieFile.RelativePath); rel != "" {
+			row.Relative = rel
+		}
+		if path := strings.TrimSpace(m.MovieFile.Path); path != "" {
+			row.FilePath = path
+		}
+		movieCopy := m
+		row.RawMovie = &movieCopy
 		row.BHD = evaluateBHDCompliance(m)
 		row.ATH = evaluateATHCompliance(m)
 		if collection.RadarrBaseURL != "" {
