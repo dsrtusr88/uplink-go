@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/dsrtusr88/uplink-go/internal/config"
+	"github.com/dsrtusr88/uplink-go/internal/radarr"
+	"github.com/dsrtusr88/uplink-go/internal/uploadassistant"
 )
 
 type flash struct {
@@ -131,6 +134,34 @@ type uploadAssistantEntryView struct {
 	ListValue  string
 }
 
+type uploadAssistantReadyTracker struct {
+	Name         string
+	QA           trackerStatus
+	Availability uploadassistant.Availability
+}
+
+type uploadAssistantReadyRow struct {
+	Movie        movieRow
+	Trackers     []uploadAssistantReadyTracker
+	FilePath     string
+	RelativePath string
+	Notes        []string
+}
+
+type uploadAssistantReadyPageData struct {
+	Title         string
+	Message       string
+	Entries       []uploadAssistantReadyRow
+	LastScan      string
+	NextScan      string
+	Trackers      []string
+	Jobs          []uploadassistant.JobSnapshot
+	HasRunner     bool
+	ScanError     string
+	RadarrBaseURL string
+	Flash         *flash
+}
+
 type settingsPageData struct {
 	Title                   string
 	RadarrURL               string
@@ -190,6 +221,124 @@ func makeUploadAssistantEntryViews(entries []config.UploadAssistantEntry) []uplo
 		})
 	}
 	return views
+}
+
+func trackerStatusesByName(row movieRow) map[string]trackerStatus {
+	statuses := make(map[string]trackerStatus)
+	add := func(status trackerStatus, fallback string) {
+		code := strings.TrimSpace(status.Tracker)
+		if code == "" {
+			code = fallback
+		}
+		code = strings.ToUpper(code)
+		if code == "" {
+			return
+		}
+		status.Tracker = code
+		statuses[code] = status
+	}
+	add(row.BHD, "BHD")
+	add(row.ATH, "ATH")
+	return statuses
+}
+
+func formatScanTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Local().Format("Jan 2 15:04")
+}
+
+func buildUploadAssistantReadyRows(rows []movieRow, trackers []string, scan map[int][]uploadassistant.Availability) []uploadAssistantReadyRow {
+	if len(rows) == 0 || len(trackers) == 0 {
+		return nil
+	}
+	normalized := make([]string, 0, len(trackers))
+	for _, tracker := range trackers {
+		tracker = strings.ToUpper(strings.TrimSpace(tracker))
+		if tracker == "" {
+			continue
+		}
+		normalized = append(normalized, tracker)
+	}
+	if len(normalized) == 0 {
+		return nil
+	}
+
+	ready := make([]uploadAssistantReadyRow, 0, len(rows))
+	for _, row := range rows {
+		if row.RawMovie == nil {
+			continue
+		}
+		if !row.HasFile {
+			continue
+		}
+		if row.Pending || row.Scheduled {
+			continue
+		}
+
+		statuses := trackerStatusesByName(row)
+		availabilityByTracker := make(map[string]uploadassistant.Availability)
+		if entries, ok := scan[row.ID]; ok {
+			for _, avail := range entries {
+				code := strings.ToUpper(strings.TrimSpace(avail.Tracker))
+				if code == "" {
+					continue
+				}
+				avail.Tracker = code
+				availabilityByTracker[code] = avail
+			}
+		}
+
+		trackersReady := make([]uploadAssistantReadyTracker, 0, len(normalized))
+		notes := append([]string(nil), row.Warnings...)
+
+		for _, tracker := range normalized {
+			qa, ok := statuses[tracker]
+			if !ok {
+				qa = trackerStatus{Tracker: tracker, Status: trackerStatusUnknown}
+			}
+			if qa.Status == trackerStatusFail {
+				continue
+			}
+			avail := availabilityByTracker[tracker]
+			if avail.Tracker == "" {
+				avail.Tracker = tracker
+			}
+			if avail.Status == uploadassistant.AvailabilityExistsBetter {
+				notes = append(notes, fmt.Sprintf("%s already lists an equal or better release.", tracker))
+				continue
+			}
+			trackersReady = append(trackersReady, uploadAssistantReadyTracker{
+				Name:         tracker,
+				QA:           qa,
+				Availability: avail,
+			})
+		}
+
+		if len(trackersReady) == 0 {
+			continue
+		}
+
+		ready = append(ready, uploadAssistantReadyRow{
+			Movie:        row,
+			Trackers:     trackersReady,
+			FilePath:     row.FilePath,
+			RelativePath: row.Relative,
+			Notes:        notes,
+		})
+	}
+
+	sort.SliceStable(ready, func(i, j int) bool {
+		left := strings.ToLower(strings.TrimSpace(ready[i].Movie.Title))
+		right := strings.ToLower(strings.TrimSpace(ready[j].Movie.Title))
+		if left == right {
+			return ready[i].Movie.Year < ready[j].Movie.Year
+		}
+		return left < right
+	})
+
+	return ready
 }
 
 func uploadAssistantTypeOptions() []uploadAssistantTypeOption {
@@ -391,6 +540,359 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	if renderErr != nil {
 		http.Error(w, renderErr.Error(), http.StatusInternalServerError)
 		return
+	}
+}
+
+func (s *Server) handleUploadAssistantReady(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), radarrMoviesRequestTimeout)
+	defer cancel()
+
+	collection, err := s.collectMovies(ctx)
+
+	statusCode := http.StatusOK
+	if err != nil {
+		if errors.Is(err, errRadarrUnavailable) {
+			statusCode = http.StatusServiceUnavailable
+		} else {
+			statusCode = http.StatusBadGateway
+		}
+		if collection.Message == "" {
+			collection.Message = "Failed to load library status."
+		}
+	}
+
+	trackers := []string{"BHD", "ATH"}
+	if s.uaScanner != nil {
+		if configured := s.uaScanner.Trackers(); len(configured) > 0 {
+			trackers = configured
+		}
+	}
+
+	movies := make([]radarr.Movie, 0, len(collection.Rows))
+	for _, row := range collection.Rows {
+		if row.RawMovie == nil {
+			continue
+		}
+		movies = append(movies, *row.RawMovie)
+	}
+
+	scanResults := make(map[int][]uploadassistant.Availability)
+	var scanErr error
+	if s.uaScanner != nil && len(movies) > 0 {
+		scanResults, scanErr = s.uaScanner.Scan(ctx, movies, false)
+	}
+
+	readyRows := buildUploadAssistantReadyRows(collection.Rows, trackers, scanResults)
+
+	jobs := []uploadassistant.JobSnapshot{}
+	if s.uaRunner != nil {
+		jobs = s.uaRunner.Jobs()
+	}
+
+	data := uploadAssistantReadyPageData{
+		Title:         "Library ready for UA",
+		Message:       collection.Message,
+		Entries:       readyRows,
+		Trackers:      trackers,
+		Jobs:          jobs,
+		HasRunner:     s.configCopy().UploadAssistantEnabled,
+		RadarrBaseURL: collection.RadarrBaseURL,
+	}
+	if scanErr != nil {
+		data.ScanError = scanErr.Error()
+	}
+	if s.uaScanner != nil {
+		if last := s.uaScanner.LastRun(); !last.IsZero() {
+			data.LastScan = formatScanTime(last)
+		}
+		if next := s.uaScanner.NextAllowed(); !next.IsZero() {
+			data.NextScan = formatScanTime(next)
+		}
+	}
+	if len(data.Entries) == 0 && data.Message == "" {
+		data.Message = "No tracker-ready titles detected yet."
+	}
+
+	if statusCode != http.StatusOK {
+		w.WriteHeader(statusCode)
+	}
+
+	renderErr := s.render(w, page{Title: data.Title, Template: "uaready.content", Flash: data.Flash, Data: data})
+	if renderErr != nil {
+		http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		return
+	}
+}
+
+func (s *Server) handleUploadAssistantReadyScan(w http.ResponseWriter, r *http.Request) {
+	if s.uaScanner == nil {
+		http.Error(w, "upload assistant scanner unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	force := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("force")), "1") || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("force")), "true")
+	if !force {
+		if next := s.uaScanner.NextAllowed(); !next.IsZero() {
+			if remaining := time.Until(next); remaining > 0 {
+				retryAfter := int(remaining.Seconds())
+				if retryAfter < 1 {
+					retryAfter = 1
+				}
+				w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+				http.Error(w, fmt.Sprintf("Last scan ran recently. Try again around %s.", next.Local().Format("15:04")), http.StatusTooManyRequests)
+				return
+			}
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), radarrMoviesRequestTimeout)
+	defer cancel()
+
+	collection, err := s.collectMovies(ctx)
+	if err != nil && len(collection.Rows) == 0 {
+		http.Error(w, "failed to load library", http.StatusBadGateway)
+		return
+	}
+
+	movies := make([]radarr.Movie, 0, len(collection.Rows))
+	for _, row := range collection.Rows {
+		if row.RawMovie == nil {
+			continue
+		}
+		movies = append(movies, *row.RawMovie)
+	}
+
+	if len(movies) == 0 {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "count": 0})
+		return
+	}
+
+	if _, err := s.uaScanner.Scan(ctx, movies, true); err != nil {
+		http.Error(w, fmt.Sprintf("scan failed: %v", err), http.StatusBadGateway)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok", "count": len(movies)})
+}
+
+func (s *Server) handleUploadAssistantJobStart(w http.ResponseWriter, r *http.Request) {
+	if s.uaRunner == nil {
+		http.Error(w, "upload assistant runner unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	cfg := s.configCopy()
+	if !cfg.UploadAssistantEnabled {
+		http.Error(w, "upload assistant is disabled", http.StatusConflict)
+		return
+	}
+
+	var req struct {
+		MovieID int    `json:"movieId"`
+		Tracker string `json:"tracker"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request payload", http.StatusBadRequest)
+		return
+	}
+	if req.MovieID <= 0 {
+		http.Error(w, "movieId is required", http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), radarrMoviesRequestTimeout)
+	defer cancel()
+
+	collection, err := s.collectMovies(ctx)
+	if err != nil && len(collection.Rows) == 0 {
+		http.Error(w, "failed to load library", http.StatusBadGateway)
+		return
+	}
+
+	var target *movieRow
+	for idx := range collection.Rows {
+		if collection.Rows[idx].ID == req.MovieID {
+			target = &collection.Rows[idx]
+			break
+		}
+	}
+	if target == nil || target.RawMovie == nil {
+		http.Error(w, "movie not found", http.StatusNotFound)
+		return
+	}
+
+	path := strings.TrimSpace(target.FilePath)
+	if path == "" {
+		path = strings.TrimSpace(target.RawMovie.MovieFile.Path)
+	}
+	if path == "" && strings.TrimSpace(target.Relative) != "" {
+		root := strings.TrimSpace(cfg.MediaRoot)
+		if root != "" {
+			path = filepath.Join(root, target.Relative)
+		}
+	}
+	if strings.TrimSpace(path) == "" {
+		http.Error(w, "movie path unavailable", http.StatusUnprocessableEntity)
+		return
+	}
+
+	tracker := strings.ToLower(strings.TrimSpace(req.Tracker))
+	args := []string{}
+	if tracker != "" {
+		args = append(args, "--trackers", tracker)
+	}
+
+	job, err := s.uaRunner.Start(r.Context(), path, args)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("failed to start upload assistant: %v", err), http.StatusBadGateway)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"id":      job.ID(),
+		"status":  job.Status(),
+		"path":    path,
+		"tracker": tracker,
+	})
+}
+
+func (s *Server) handleUploadAssistantJobRoutes(w http.ResponseWriter, r *http.Request) {
+	if s.uaRunner == nil {
+		http.Error(w, "upload assistant runner unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	const prefix = "/api/upload-assistant/jobs/"
+	if !strings.HasPrefix(r.URL.Path, prefix) {
+		http.NotFound(w, r)
+		return
+	}
+
+	suffix := strings.TrimPrefix(r.URL.Path, prefix)
+	if suffix == "" {
+		http.NotFound(w, r)
+		return
+	}
+	parts := strings.Split(suffix, "/")
+	id := strings.TrimSpace(parts[0])
+	if id == "" {
+		http.NotFound(w, r)
+		return
+	}
+
+	job, ok := s.uaRunner.Job(id)
+	if !ok {
+		http.Error(w, "job not found", http.StatusNotFound)
+		return
+	}
+
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"job":  job.Snapshot(),
+				"logs": job.Logs(),
+			})
+		case http.MethodDelete:
+			job.Cancel()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "canceled"})
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	}
+
+	action := strings.TrimSpace(parts[1])
+	switch action {
+	case "input":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.handleUploadAssistantJobInput(w, r, job)
+	case "stream":
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		s.handleUploadAssistantJobStream(w, r, job)
+	case "cancel":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		job.Cancel()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "canceled"})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (s *Server) handleUploadAssistantJobInput(w http.ResponseWriter, r *http.Request, job *uploadassistant.Job) {
+	var req struct {
+		Message string `json:"message"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request payload", http.StatusBadRequest)
+		return
+	}
+	message := strings.TrimSpace(req.Message)
+	if message == "" {
+		http.Error(w, "message is required", http.StatusBadRequest)
+		return
+	}
+	if err := job.Write(message); err != nil {
+		http.Error(w, fmt.Sprintf("failed to send input: %v", err), http.StatusBadGateway)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "ok"})
+}
+
+func (s *Server) handleUploadAssistantJobStream(w http.ResponseWriter, r *http.Request, job *uploadassistant.Job) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	events := job.Subscribe()
+	defer job.Unsubscribe(events)
+
+	ctx := r.Context()
+	keepAlive := time.NewTicker(25 * time.Second)
+	defer keepAlive.Stop()
+
+	_, _ = fmt.Fprintf(w, ": connected\n\n")
+	flusher.Flush()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case evt, ok := <-events:
+			if !ok {
+				return
+			}
+			payload, _ := json.Marshal(evt)
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", payload)
+			flusher.Flush()
+		case <-keepAlive.C:
+			_, _ = fmt.Fprintf(w, ": ping\n\n")
+			flusher.Flush()
+		}
 	}
 }
 

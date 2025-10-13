@@ -244,6 +244,111 @@
             gap: 8px;
             flex-wrap: wrap;
         }
+        .ua-ready-summary {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+            margin-bottom: 12px;
+        }
+        .ua-tracker-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .ua-availability-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .availability-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            background: rgba(255,255,255,0.08);
+            color: var(--muted);
+        }
+        .availability-tag.missing {background: rgba(125, 209, 125, 0.18); color: var(--success);}
+        .availability-tag.exists_weaker {background: rgba(78, 155, 255, 0.18); color: var(--accent);}
+        .availability-tag.exists_better {background: rgba(255, 179, 71, 0.18); color: var(--warning);}
+        .ua-actions {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .ua-job-list {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+        }
+        .ua-job-item {
+            flex: 1 1 260px;
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 14px;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .ua-job-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .ua-path, .ua-job-path {
+            word-break: break-all;
+            font-size: 0.8rem;
+        }
+        .ua-console {
+            position: fixed;
+            inset: 0;
+            background: rgba(0,0,0,0.65);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 999;
+            padding: 20px;
+        }
+        .ua-console.open {display: flex;}
+        .ua-console-panel {
+            background: var(--bg-alt);
+            border-radius: 16px;
+            padding: 20px;
+            width: min(720px, 95%);
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            box-shadow: 0 25px 45px rgba(0,0,0,0.45);
+        }
+        .ua-console-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+        }
+        .ua-console-log {
+            background: #090c12;
+            border-radius: 12px;
+            padding: 12px;
+            min-height: 220px;
+            max-height: 360px;
+            overflow-y: auto;
+            font-family: "JetBrains Mono", "Fira Code", monospace;
+            font-size: 0.85rem;
+            white-space: pre-wrap;
+        }
+        #ua-console-form {
+            display: flex;
+            gap: 12px;
+        }
+        #ua-console-input {
+            flex: 1;
+        }
         .ua-config-builder {
             margin-top: 24px;
             display: flex;
