@@ -25,17 +25,23 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
 ############################
 # Runtime stage (tiny)
 ############################
-FROM gcr.io/distroless/static:nonroot
+FROM debian:bookworm-slim AS runtime
 
-# Writable dir for app state/config (e.g., /config/config.yaml)
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends mediainfo \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN groupadd --system uplink \
+    && useradd --system --gid uplink uplink
+
 WORKDIR /config
+RUN mkdir -p /config \
+    && chown -R uplink:uplink /config
 
-# Copy binary and templates
-COPY --from=build /bin/uplink /bin/uplink
-COPY --from=build /app/web/templates /bin/web/templates
+COPY --from=build --chown=uplink:uplink /bin/uplink /bin/uplink
+COPY --from=build --chown=uplink:uplink /app/web/templates /bin/web/templates
 
-# HTTP port
 EXPOSE 8055
 
-USER nonroot:nonroot
+USER uplink:uplink
 ENTRYPOINT ["/bin/uplink"]

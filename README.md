@@ -32,12 +32,13 @@ Open [http://localhost:8055](http://localhost:8055) and supply your Radarr URL
 and API key in **Settings**. The app immediately confirms the connection so you
 know the credentials are correct.
 
-Set the MediaInfo binary (leave blank to resolve `mediainfo` from
-`PATH`). Uplink reads the full path for each movie directly from Radarr and
-runs MediaInfo locally so tracker readiness is accurate even when Radarr's
-metadata is stale. If the path Radarr reports is not reachable inside the
-Uplink container, point the **Library root** setting at the mounted directory
-that mirrors Radarr's view (for example `/media`).
+Set the MediaInfo binary (leave blank to resolve `mediainfo` from `PATH`). The
+published Docker image installs the MediaInfo CLI during build so it is
+available without any extra configuration. Uplink reads the full path for each
+movie directly from Radarr and runs MediaInfo locally so tracker readiness is
+accurate even when Radarr's metadata is stale. If the path Radarr reports is not
+reachable inside the Uplink container, point the **Library root** setting at the
+mounted directory that mirrors Radarr's view (for example `/media`).
 
 ### Local development build
 
@@ -96,9 +97,10 @@ they&#39;re required.
   lifecycle.
 * `third_party/upload-assistant` vendors the upstream Upload Assistant Python
   project so the Go server can eventually invoke its CLI directly without a
-  separate checkout. The helper binaries that upstream ships are restored with
-  `python3 third_party/upload-assistant/tools/fetch_support_binaries.py` because
-  this repository avoids committing binary blobs.
+  separate checkout. The MediaInfo/BDInfo helper binaries shipped upstream are
+  vendored as part of this repository and can be refreshed with
+  `python3 third_party/upload-assistant/tools/fetch_support_binaries.py` when
+  new releases are published.
 
 ## Development
 

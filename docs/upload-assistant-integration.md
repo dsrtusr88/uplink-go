@@ -6,7 +6,7 @@ Provide Upload Assistant's full workflow inside uplink-go so that library rows e
 ## Current Repository State
 
 - Upload Assistant's source tree is vendored under `third_party/upload-assistant` so upcoming glue code can shell out to the Python entry points without requiring a separate checkout. The directory mirrors the upstream repository (sans `.git`) and can be refreshed as needed with `rsync`/`git subtree` until automation lands.
-- BDInfo/MediaInfo helper binaries are not committed directly (our tooling cannot transport binary payloads in patches). Run `python3 third_party/upload-assistant/tools/fetch_support_binaries.py` after checkout to download the exact executables from upstream when they are required.
+- BDInfo/MediaInfo helper binaries are not committed. Restore them with `python3 third_party/upload-assistant/tools/fetch_support_binaries.py` when Upload Assistant's upstream binaries change.
 
 ## Key Facts
 - Upload Assistant is a Python application that wraps MediaInfo/BDInfo generation, screenshot workflows, tracker metadata lookups, and torrent creation for dozens of private trackers. It depends on Python 3.9+, ffmpeg, mono (for BDInfo), MediaInfo, and several APIs configured via `data/config.py`. 【302760†L13-L86】

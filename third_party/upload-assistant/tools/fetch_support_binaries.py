@@ -23,15 +23,15 @@ from urllib.error import URLError, HTTPError
 
 BASE_URL = "https://raw.githubusercontent.com/Audionut/Upload-Assistant/master/"
 FILES = {
-    "bin/BDInfo/BDInfo.exe": "10a3cc9ef1c9b3d964f03187f2e4c2d5",
-    "bin/BDInfo/DiscUtils.Common.dll": "33eb783ab9f89c3f2fa2b631bd339f12",
-    "bin/BDInfo/DiscUtils.dll": "0998ba7bdcaa06444a8e17826bad1c9c",
-    "bin/BDInfo/Microsoft.WindowsAPICodePack.Shell.dll": "dfd92f40f0d6c13d6093eab8c8f7fb04",
-    "bin/BDInfo/Microsoft.WindowsAPICodePack.ShellExtensions.dll": "afc86be1c6e7c666f3cd96e4db0a741d",
-    "bin/BDInfo/Microsoft.WindowsAPICodePack.dll": "c77c2cfa1a80615d6415d88b2df0eb8d",
-    "bin/BDInfo/System.Resources.Extensions.dll": "5d7143f4a938b1b5b3ca698c843eae2c",
-    "bin/BDInfo/ZedGraph.dll": "2b1569fd084b81d1f908a08a1af19e1d",
-    "bin/MI/windows/MediaInfo.exe": "890688746c0ee9ac498ec390f9863b94",
+    "bin/BDInfo/BDInfo.exe": "5f73816c29df86ba7b9fc2587ad654dd",
+    "bin/BDInfo/DiscUtils.Common.dll": "bce7362d7dd70ec90fb26e48adafa956",
+    "bin/BDInfo/DiscUtils.dll": "c35fbdb069596e7ea51f65647058c4e4",
+    "bin/BDInfo/Microsoft.WindowsAPICodePack.Shell.dll": "f6a0bdf17dbfdc16cec93537731571d4",
+    "bin/BDInfo/Microsoft.WindowsAPICodePack.ShellExtensions.dll": "7f616473bc928975d2d8e9897e41d1e3",
+    "bin/BDInfo/Microsoft.WindowsAPICodePack.dll": "3efd49b9b913c9fd0c334ac3f2f2f6ef",
+    "bin/BDInfo/System.Resources.Extensions.dll": "57d4e55453d5ebc49adc5a9a5acc56ca",
+    "bin/BDInfo/ZedGraph.dll": "dfe8a8fb91d159b3e9880336d0a17f0c",
+    "bin/MI/windows/MediaInfo.exe": "d2a9b14f7484b38bd7603c5741256eae",
 }
 
 

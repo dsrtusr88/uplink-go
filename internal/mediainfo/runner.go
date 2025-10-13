@@ -23,15 +23,21 @@ type Runner struct {
 	timeout time.Duration
 }
 
-// NewRunner locates the MediaInfo CLI binary. When path is empty, "mediainfo" is resolved via PATH.
+// NewRunner locates the MediaInfo CLI binary. When path is empty, it resolves the
+// binary from PATH.
 func NewRunner(path string) (*Runner, error) {
 	exe := strings.TrimSpace(path)
-	if exe == "" {
-		exe = "mediainfo"
+	if exe != "" {
+		resolved, err := exec.LookPath(exe)
+		if err != nil {
+			return nil, fmt.Errorf("mediainfo binary %q not found", exe)
+		}
+		return &Runner{cli: resolved, timeout: defaultTimeout}, nil
 	}
-	resolved, err := exec.LookPath(exe)
+
+	resolved, err := exec.LookPath("mediainfo")
 	if err != nil {
-		return nil, fmt.Errorf("mediainfo binary %q not found in PATH", exe)
+		return nil, fmt.Errorf("mediainfo binary not found; configure MEDIAINFO_PATH or install mediainfo")
 	}
 	return &Runner{cli: resolved, timeout: defaultTimeout}, nil
 }
