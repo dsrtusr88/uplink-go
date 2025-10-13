@@ -52,6 +52,7 @@ type moviesCollection struct {
 	QueueDepth         int
 	RadarrBaseURL      string
 	RadarrAvailable    bool
+	TrackerReadiness   []trackerStatus
 }
 
 func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
@@ -61,6 +62,8 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	collection.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
 	analyzer := s.analyzer()
 	collection.MetadataConfigured = analyzer != nil
+
+	allowQueue := analyzer != nil && !s.isLibrarySyncPaused()
 
 	movies, stale, err := s.getRadarrMovies(ctx, false)
 	if err != nil {
@@ -149,11 +152,13 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 			}
 
 			if entry.Fingerprint != fingerprint {
-				entry = s.analysis.ForceEnqueue(m.ID, toAnalyzeMovie(m), fingerprint)
-				entryMap[m.ID] = entry
+				if allowQueue {
+					entry = s.analysis.ForceEnqueue(m.ID, toAnalyzeMovie(m), fingerprint)
+					entryMap[m.ID] = entry
+				}
 			}
 
-			if !entry.Pending && !entry.Complete && queuedThisRequest < maxImmediateQueue {
+			if allowQueue && !entry.Pending && !entry.Complete && queuedThisRequest < maxImmediateQueue {
 				queued := s.analysis.Enqueue(m.ID, toAnalyzeMovie(m), fingerprint)
 				if queued.Pending {
 					entry = queued
@@ -189,6 +194,9 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 					if nextRetry.IsZero() || entry.RetryAt.Before(nextRetry) {
 						nextRetry = entry.RetryAt
 					}
+				}
+				if !allowQueue {
+					row.Warnings = append(row.Warnings, "Automatic library sync is paused.")
 				}
 				row.Warnings = append(row.Warnings, "Awaiting background analysis…")
 				if entry.Attempts > 0 {
@@ -230,6 +238,7 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 		}
 	}
 	collection.QueueDepth = s.analysis.QueueDepth()
+	collection.TrackerReadiness = buildTrackerReadiness(collection.MetadataConfigured, collection.RadarrAvailable, movies)
 
 	if collection.AdultCount == 0 && analyzer != nil && completeCount == len(collection.Rows) {
 		collection.Message = "No adult content detected in your library."
@@ -349,6 +358,85 @@ func evaluateATHCompliance(movie radarr.Movie) trackerStatus {
 	}
 
 	return trackerStatus{Tracker: "ATH", Status: trackerStatusPass}
+}
+
+func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []radarr.Movie) []trackerStatus {
+	readiness := make([]trackerStatus, 0, 2)
+
+	metadataStatus := trackerStatus{Tracker: "TMDB metadata", Status: trackerStatusUnknown}
+	if !metadataConfigured {
+		metadataStatus.Status = trackerStatusFail
+		metadataStatus.Reason = "Configure TMDB, OMDb, or IMDb keys to enable metadata checks."
+	} else {
+		missingIDs := 0
+		for _, movie := range movies {
+			if movie.TmdbID == 0 && strings.TrimSpace(movie.ImdbID) == "" {
+				missingIDs++
+			}
+		}
+		if missingIDs > 0 {
+			metadataStatus.Status = trackerStatusFail
+			metadataStatus.Reason = fmt.Sprintf("%d title(s) missing TMDB/IMDb identifiers.", missingIDs)
+		} else {
+			metadataStatus.Status = trackerStatusPass
+			metadataStatus.Reason = "Metadata lookups enabled."
+		}
+	}
+	readiness = append(readiness, metadataStatus)
+
+	mediainfoStatus := trackerStatus{Tracker: "Radarr MediaInfo", Status: trackerStatusUnknown}
+	if !radarrAvailable {
+		mediainfoStatus.Status = trackerStatusFail
+		mediainfoStatus.Reason = "Radarr connection failed."
+	} else if len(movies) == 0 {
+		mediainfoStatus.Reason = "No movies returned from Radarr."
+	} else {
+		withInfo := 0
+		missingInfo := 0
+		for _, movie := range movies {
+			if !movie.HasFile || movie.MovieFile.ID == 0 {
+				continue
+			}
+			if hasSufficientMediaInfo(movie.MovieFile) {
+				withInfo++
+			} else {
+				missingInfo++
+			}
+		}
+		if withInfo > 0 {
+			mediainfoStatus.Status = trackerStatusPass
+			if missingInfo > 0 {
+				mediainfoStatus.Reason = fmt.Sprintf("%d file(s) missing MediaInfo metadata.", missingInfo)
+			} else {
+				mediainfoStatus.Reason = "MediaInfo metadata available from Radarr."
+			}
+		} else {
+			mediainfoStatus.Status = trackerStatusFail
+			mediainfoStatus.Reason = "Enable 'Analyze video files' in Radarr to populate MediaInfo details."
+		}
+	}
+	readiness = append(readiness, mediainfoStatus)
+
+	return readiness
+}
+
+func hasSufficientMediaInfo(file radarr.MovieFile) bool {
+	if file.ID == 0 {
+		return false
+	}
+	if file.Quality.Quality.Resolution > 0 {
+		return true
+	}
+	if file.MediaInfo.Height > 0 || file.MediaInfo.Width > 0 {
+		return true
+	}
+	if strings.TrimSpace(file.MediaInfo.AudioLanguages) != "" {
+		return true
+	}
+	if strings.TrimSpace(file.ReleaseGroup) != "" {
+		return true
+	}
+	return false
 }
 
 func normalisedExtension(file radarr.MovieFile) string {
