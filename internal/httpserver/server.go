@@ -15,6 +15,7 @@ import (
 	"github.com/dsrtusr88/uplink-go/internal/imdb"
 	"github.com/dsrtusr88/uplink-go/internal/mediainfo"
 	"github.com/dsrtusr88/uplink-go/internal/omdb"
+	"github.com/dsrtusr88/uplink-go/internal/prowlarr"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/dsrtusr88/uplink-go/internal/tmdb"
 	"github.com/dsrtusr88/uplink-go/internal/uploadassistant"
@@ -27,7 +28,8 @@ const (
 	templateDirEnv  = "TEMPLATE_DIR"
 	templatePattern = "*.tmpl"
 
-	radarrStatusCacheTTL = 30 * time.Second
+	radarrStatusCacheTTL   = 30 * time.Second
+	prowlarrStatusCacheTTL = 30 * time.Second
 
 	uploadAssistantScanTTL = 2 * time.Hour
 )
@@ -39,11 +41,12 @@ type Server struct {
 	templates *templateStore
 	analysis  *analysisCoordinator
 
-	mu   sync.RWMutex
-	cfg  *config.Config
-	rad  *radarr.Client
-	meta *analyze.Service
-	mi   *mediainfo.Runner
+	mu    sync.RWMutex
+	cfg   *config.Config
+	rad   *radarr.Client
+	prowl *prowlarr.Client
+	meta  *analyze.Service
+	mi    *mediainfo.Runner
 
 	syncCtx    context.Context
 	syncCancel context.CancelFunc
@@ -57,11 +60,6 @@ type Server struct {
 	moviesLastAttempt  time.Time
 	moviesCacheErr     error
 
-	moviesCollectionMu      sync.Mutex
-	moviesCollectionCache   moviesCollection
-	moviesCollectionErr     error
-	moviesCollectionFetched time.Time
-
 	mediaInfoCacheMu sync.Mutex
 	mediaInfoCache   map[string]mediaInfoCacheEntry
 
@@ -69,6 +67,11 @@ type Server struct {
 	radarrStatusCached time.Time
 	radarrStatusOK     bool
 	radarrStatusMsg    string
+
+	prowlarrStatusMu     sync.Mutex
+	prowlarrStatusCached time.Time
+	prowlarrStatusOK     bool
+	prowlarrStatusMsg    string
 
 	uaRunner  *uploadassistant.Runner
 	uaScanner *uploadassistant.Scanner
@@ -176,6 +179,7 @@ func (s *Server) registerRoutes() {
 	s.router.Handle("/api/upload-assistant/ready/scan", methodHandler(http.MethodPost, s.handleUploadAssistantReadyScan))
 	s.router.Handle("/api/upload-assistant/jobs", methodHandler(http.MethodPost, s.handleUploadAssistantJobStart))
 	s.router.Handle("/api/upload-assistant/jobs/", http.HandlerFunc(s.handleUploadAssistantJobRoutes))
+	s.router.Handle("/api/prowlarr/indexers", methodHandler(http.MethodGet, s.handleProwlarrIndexers))
 	s.router.Handle("/healthz", methodHandler(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -206,6 +210,12 @@ func (s *Server) radarrClient() *radarr.Client {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.rad
+}
+
+func (s *Server) prowlarrClient() *prowlarr.Client {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.prowl
 }
 
 func (s *Server) analyzer() *analyze.Service {
@@ -258,6 +268,7 @@ func (s *Server) updateConfig(update func(cfg *config.Config)) error {
 
 func (s *Server) rebuildIntegrationsLocked() {
 	s.rad = nil
+	s.prowl = nil
 	s.meta = nil
 	s.mi = nil
 
@@ -266,6 +277,12 @@ func (s *Server) rebuildIntegrationsLocked() {
 	s.radarrStatusOK = false
 	s.radarrStatusMsg = ""
 	s.radarrStatusMu.Unlock()
+
+	s.prowlarrStatusMu.Lock()
+	s.prowlarrStatusCached = time.Time{}
+	s.prowlarrStatusOK = false
+	s.prowlarrStatusMsg = ""
+	s.prowlarrStatusMu.Unlock()
 
 	s.mediaInfoCacheMu.Lock()
 	s.mediaInfoCache = make(map[string]mediaInfoCacheEntry)
@@ -281,6 +298,15 @@ func (s *Server) rebuildIntegrationsLocked() {
 			log.Printf("radarr: %v", err)
 		} else {
 			s.rad = client
+		}
+	}
+
+	if s.cfg.ProwlarrURL != "" && s.cfg.ProwlarrKey != "" {
+		client, err := prowlarr.NewClient(s.cfg.ProwlarrURL, s.cfg.ProwlarrKey)
+		if err != nil {
+			log.Printf("prowlarr: %v", err)
+		} else {
+			s.prowl = client
 		}
 	}
 
@@ -370,6 +396,52 @@ func (s *Server) testRadarr(ctx context.Context, force bool) (bool, string) {
 	s.radarrStatusOK = ok
 	s.radarrStatusMsg = msg
 	s.radarrStatusMu.Unlock()
+
+	if ok {
+		return true, msg
+	}
+	return false, msg
+}
+
+func (s *Server) testProwlarr(ctx context.Context, force bool) (bool, string) {
+	client := s.prowlarrClient()
+	if client == nil {
+		return false, "Prowlarr is not configured."
+	}
+
+	if !force {
+		s.prowlarrStatusMu.Lock()
+		cached := !s.prowlarrStatusCached.IsZero() && time.Since(s.prowlarrStatusCached) < prowlarrStatusCacheTTL
+		if cached {
+			ok := s.prowlarrStatusOK
+			msg := s.prowlarrStatusMsg
+			s.prowlarrStatusMu.Unlock()
+			return ok, msg
+		}
+		s.prowlarrStatusMu.Unlock()
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	indexers, err := client.Indexers(reqCtx)
+	ok := err == nil
+	msg := ""
+	if ok {
+		msg = fmt.Sprintf("Connected to Prowlarr (%d indexers)", len(indexers))
+	} else if err != nil {
+		msg = err.Error()
+	}
+
+	s.prowlarrStatusMu.Lock()
+	s.prowlarrStatusCached = time.Now()
+	s.prowlarrStatusOK = ok
+	s.prowlarrStatusMsg = msg
+	s.prowlarrStatusMu.Unlock()
 
 	if ok {
 		return true, msg
