@@ -101,7 +101,7 @@ func isOmdbAdult(details *omdb.MovieDetails) bool {
 	}
 
 	rated := strings.ToUpper(strings.TrimSpace(details.Rated))
-	if rated == "X" || rated == "NC-17" || strings.Contains(rated, "ADULT") {
+	if rated == "X" || strings.Contains(rated, "ADULT") {
 		return true
 	}
 
@@ -122,7 +122,7 @@ func isIMDbAdult(details *imdb.TitleDetails) bool {
 	}
 
 	rated := strings.ToUpper(strings.TrimSpace(details.ContentRating))
-	if rated == "X" || rated == "NC-17" || strings.Contains(rated, "ADULT") {
+	if rated == "X" || strings.Contains(rated, "ADULT") {
 		return true
 	}
 
