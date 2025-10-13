@@ -7,7 +7,7 @@
 {{end}}
 
 {{define "movies.content"}}
-<div class="card" id="movies-table-card" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}" data-active-sort="{{.ActiveSort}}" data-status-filter="{{.StatusFilter}}" data-per-page-param="{{.PerPageParam}}">
+<div class="card" id="movies-table-card" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}" data-active-sort="{{.ActiveSort}}" data-status-filter="{{.StatusFilter}}" data-per-page-param="{{.PerPageParam}}" data-metadata-configured="{{.MetadataConfigured}}" data-mediainfo-available="{{.MediaInfoAvailable}}">
     <h2>Indexed Movies</h2>
     <p class="muted" id="movies-status-message" {{if not .Message}}style="display:none;"{{end}}>{{.Message}}</p>
     <div class="table-controls">
@@ -100,7 +100,14 @@
                         {{end}}
                     </td>
                     <td>
-                        <button type="button" class="button-secondary button-small movie-update" data-movie-id="{{.ID}}">Update</button>
+                        <div class="action-buttons">
+                            <button type="button" class="button-secondary button-small movie-action" data-movie-id="{{.ID}}" data-action="tmdb" {{if not $.MetadataConfigured}}disabled{{end}}>
+                                {{if .Pending}}TMDB queued…{{else if .Scheduled}}Retry TMDB{{else}}TMDB analysis{{end}}
+                            </button>
+                            <button type="button" class="button-secondary button-small movie-action" data-movie-id="{{.ID}}" data-action="mediainfo" {{if or (not .HasFile) (not $.MediaInfoAvailable)}}disabled{{end}}>
+                                {{if .MediaInfoPending}}MediaInfo queued…{{else}}MediaInfo{{end}}
+                            </button>
+                        </div>
                     </td>
                 </tr>
                 {{end}}
@@ -168,6 +175,9 @@ document.addEventListener('DOMContentLoaded', () => {
         currentSort = 'status';
     }
     let activeFilter = params.get('status') || tableCard.dataset.statusFilter || '';
+
+    let metadataConfigured = (tableCard.dataset.metadataConfigured || '').toLowerCase() === 'true';
+    let mediaInfoAvailable = (tableCard.dataset.mediainfoAvailable || '').toLowerCase() === 'true';
 
     if (filterSelect) {
         filterSelect.value = activeFilter;
@@ -417,23 +427,42 @@ document.addEventListener('DOMContentLoaded', () => {
             tr.appendChild(warningsCell);
 
             const actionCell = createCell();
-            const updateButton = document.createElement('button');
-            updateButton.type = 'button';
-            updateButton.className = 'button-secondary button-small movie-update';
+            const actionsWrapper = document.createElement('div');
+            actionsWrapper.className = 'action-buttons';
             const movieId = typeof row.id === 'number' ? row.id : 0;
-            updateButton.dataset.movieId = movieId > 0 ? movieId.toString() : '';
+
+            const tmdbButton = document.createElement('button');
+            tmdbButton.type = 'button';
+            tmdbButton.className = 'button-secondary button-small movie-action';
+            tmdbButton.dataset.movieId = movieId > 0 ? movieId.toString() : '';
+            tmdbButton.dataset.action = 'tmdb';
             if (row.pending) {
-                updateButton.disabled = true;
-                updateButton.textContent = 'Queued…';
+                tmdbButton.disabled = true;
+                tmdbButton.textContent = 'TMDB queued…';
             } else if (row.scheduled) {
-                updateButton.textContent = 'Retry';
+                tmdbButton.textContent = 'Retry TMDB';
+                tmdbButton.disabled = !metadataConfigured || !movieId;
             } else {
-                updateButton.textContent = 'Update';
+                tmdbButton.textContent = 'TMDB analysis';
+                tmdbButton.disabled = !metadataConfigured || !movieId;
             }
-            if (!movieId) {
-                updateButton.disabled = true;
+            actionsWrapper.appendChild(tmdbButton);
+
+            const mediainfoButton = document.createElement('button');
+            mediainfoButton.type = 'button';
+            mediainfoButton.className = 'button-secondary button-small movie-action';
+            mediainfoButton.dataset.movieId = movieId > 0 ? movieId.toString() : '';
+            mediainfoButton.dataset.action = 'mediainfo';
+            if (row.mediaInfoPending) {
+                mediainfoButton.disabled = true;
+                mediainfoButton.textContent = 'MediaInfo queued…';
+            } else {
+                mediainfoButton.textContent = 'MediaInfo';
+                mediainfoButton.disabled = !movieId || !mediaInfoAvailable || !row.hasFile;
             }
-            actionCell.appendChild(updateButton);
+            actionsWrapper.appendChild(mediainfoButton);
+
+            actionCell.appendChild(actionsWrapper);
             tr.appendChild(actionCell);
 
             tableBody.appendChild(tr);
@@ -481,6 +510,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (nextPerPage !== effectivePerPage) {
             effectivePerPage = nextPerPage;
+        }
+
+        if (typeof data.metadataConfigured === 'boolean') {
+            metadataConfigured = data.metadataConfigured;
+            tableCard.dataset.metadataConfigured = metadataConfigured ? 'true' : 'false';
+        }
+        if (typeof data.mediaInfoAvailable === 'boolean') {
+            mediaInfoAvailable = data.mediaInfoAvailable;
+            tableCard.dataset.mediainfoAvailable = mediaInfoAvailable ? 'true' : 'false';
         }
     }
 
@@ -570,18 +608,33 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!(target instanceof HTMLButtonElement)) {
             return;
         }
-        if (!target.classList.contains('movie-update')) {
+        if (!target.classList.contains('movie-action')) {
             return;
         }
         const movieId = parseInt(target.dataset.movieId || '', 10);
         if (!Number.isFinite(movieId) || movieId <= 0) {
             return;
         }
+        const action = (target.dataset.action || '').toLowerCase();
+        if (action !== 'tmdb' && action !== 'mediainfo') {
+            return;
+        }
+        if (action === 'tmdb' && !metadataConfigured) {
+            return;
+        }
+        if (action === 'mediainfo' && !mediaInfoAvailable) {
+            return;
+        }
+        if (target.disabled) {
+            return;
+        }
+        const originalDisabled = target.disabled;
         const originalText = target.textContent;
         target.disabled = true;
         target.textContent = 'Queuing…';
         try {
-            const response = await fetch(`/api/movies/analyze?id=${movieId}`, { method: 'POST', headers: { 'Accept': 'application/json' } });
+            const endpoint = action === 'mediainfo' ? '/api/movies/analyze/mediainfo' : '/api/movies/analyze/tmdb';
+            const response = await fetch(`${endpoint}?id=${movieId}`, { method: 'POST', headers: { 'Accept': 'application/json' } });
             let payload = {};
             try {
                 payload = await response.json();
@@ -589,17 +642,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 payload = {};
             }
             if (!response.ok) {
-                handleError(payload.error || 'Failed to queue metadata update.');
-                target.disabled = false;
+                const errorMessage = payload.error || (action === 'mediainfo' ? 'Failed to queue MediaInfo analysis.' : 'Failed to queue TMDB analysis.');
+                handleError(errorMessage);
+                target.disabled = originalDisabled;
                 target.textContent = originalText;
                 return;
             }
-            setMessage('Metadata update queued.', false);
+            const successMessage = action === 'mediainfo' ? 'MediaInfo analysis queued.' : 'TMDB analysis queued.';
+            setMessage(successMessage, false);
             await fetchStatus();
         } catch (err) {
             console.error('movie update failed', err);
-            handleError('Failed to queue metadata update.');
-            target.disabled = false;
+            const fallbackError = action === 'mediainfo' ? 'Failed to queue MediaInfo analysis.' : 'Failed to queue TMDB analysis.';
+            handleError(fallbackError);
+            target.disabled = originalDisabled;
             target.textContent = originalText;
         }
     });

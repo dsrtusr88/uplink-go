@@ -22,28 +22,29 @@ const (
 var errRadarrUnavailable = errors.New("radarr unavailable")
 
 type movieRow struct {
-	ID         int           `json:"id"`
-	Title      string        `json:"title"`
-	Year       int           `json:"year"`
-	TmdbID     int           `json:"tmdbId"`
-	ImdbID     string        `json:"imdbId"`
-	Genres     []string      `json:"genres"`
-	HasFile    bool          `json:"hasFile"`
-	Adult      bool          `json:"adult"`
-	Source     string        `json:"source"`
-	Reason     string        `json:"reason"`
-	Warnings   []string      `json:"warnings"`
-	Pending    bool          `json:"pending"`
-	Scheduled  bool          `json:"scheduled"`
-	Attempts   int           `json:"attempts"`
-	RetryETA   string        `json:"retryEta"`
-	LastCheck  string        `json:"lastCheck"`
-	RadarrLink string        `json:"radarrLink"`
-	FilePath   string        `json:"filePath,omitempty"`
-	Relative   string        `json:"relativePath,omitempty"`
-	BHD        trackerStatus `json:"bhd"`
-	ATH        trackerStatus `json:"ath"`
-	RawMovie   *radarr.Movie `json:"-"`
+	ID               int           `json:"id"`
+	Title            string        `json:"title"`
+	Year             int           `json:"year"`
+	TmdbID           int           `json:"tmdbId"`
+	ImdbID           string        `json:"imdbId"`
+	Genres           []string      `json:"genres"`
+	HasFile          bool          `json:"hasFile"`
+	Adult            bool          `json:"adult"`
+	Source           string        `json:"source"`
+	Reason           string        `json:"reason"`
+	Warnings         []string      `json:"warnings"`
+	Pending          bool          `json:"pending"`
+	Scheduled        bool          `json:"scheduled"`
+	Attempts         int           `json:"attempts"`
+	RetryETA         string        `json:"retryEta"`
+	LastCheck        string        `json:"lastCheck"`
+	MediaInfoPending bool          `json:"mediaInfoPending"`
+	RadarrLink       string        `json:"radarrLink"`
+	FilePath         string        `json:"filePath,omitempty"`
+	Relative         string        `json:"relativePath,omitempty"`
+	BHD              trackerStatus `json:"bhd"`
+	ATH              trackerStatus `json:"ath"`
+	RawMovie         *radarr.Movie `json:"-"`
 }
 
 type moviesCollection struct {
@@ -51,6 +52,7 @@ type moviesCollection struct {
 	Message            string
 	AdultCount         int
 	MetadataConfigured bool
+	MediaInfoAvailable bool
 	Progress           progressState
 	QueueDepth         int
 	RadarrBaseURL      string
@@ -65,8 +67,6 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	collection.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
 	analyzer := s.analyzer()
 	collection.MetadataConfigured = analyzer != nil
-
-	allowQueue := analyzer != nil && !s.isLibrarySyncPaused()
 
 	movies, stale, err := s.getRadarrMovies(ctx, false)
 	if err != nil {
@@ -97,7 +97,8 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 	collection.RadarrAvailable = err == nil
 	movies, hidden := filterRadarrMovies(movies, cfg)
-	mediaInfoScan := s.populateMediaInfos(ctx, movies)
+	mediaInfoScan := s.populateMediaInfos(ctx, movies, false)
+	collection.MediaInfoAvailable = mediaInfoScan.RunnerAvailable
 	filterMessage := ""
 	if hidden > 0 {
 		filterMessage = fmt.Sprintf("%d title(s) hidden by current filters.", hidden)
@@ -121,9 +122,6 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	completeCount := 0
 	pendingCount := 0
 	scheduledCount := 0
-	queuedThisRequest := 0
-	const maxImmediateQueue = 8
-
 	var nextRetry time.Time
 	now := time.Now()
 
@@ -154,13 +152,14 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 			}
 			row.RadarrLink = fmt.Sprintf("%s/movie/%d", collection.RadarrBaseURL, identifier)
 		}
-		if err := mediaInfoScan.Failures[m.ID]; err != nil {
-			row.Warnings = append(row.Warnings, "MediaInfo scan failed: "+err.Error())
-		}
 		if mediaInfoScan.Pending != nil {
 			if _, pending := mediaInfoScan.Pending[m.ID]; pending {
+				row.MediaInfoPending = true
 				row.Warnings = append(row.Warnings, "MediaInfo scan queued…")
 			}
+		}
+		if err := mediaInfoScan.Failures[m.ID]; err != nil {
+			row.Warnings = append(row.Warnings, "MediaInfo scan failed: "+err.Error())
 		}
 
 		if analyzer != nil {
@@ -169,22 +168,6 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 			if !ok {
 				entry = s.analysis.EnsureEntry(m.ID)
 				entryMap[m.ID] = entry
-			}
-
-			if entry.Fingerprint != fingerprint {
-				if allowQueue {
-					entry = s.analysis.ForceEnqueue(m.ID, toAnalyzeMovie(m), fingerprint)
-					entryMap[m.ID] = entry
-				}
-			}
-
-			if allowQueue && !entry.Pending && !entry.Complete && queuedThisRequest < maxImmediateQueue {
-				queued := s.analysis.Enqueue(m.ID, toAnalyzeMovie(m), fingerprint)
-				if queued.Pending {
-					entry = queued
-					entryMap[m.ID] = entry
-					queuedThisRequest++
-				}
 			}
 
 			if entry.Pending && !entry.Complete {
@@ -206,6 +189,9 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 				if entry.Attempts > 0 {
 					row.Attempts = entry.Attempts
 				}
+				if entry.Fingerprint != fingerprint {
+					row.Warnings = append(row.Warnings, "Metadata may be outdated. Re-run TMDB analysis.")
+				}
 			} else {
 				row.Scheduled = true
 				scheduledCount++
@@ -215,12 +201,12 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 						nextRetry = entry.RetryAt
 					}
 				}
-				if !allowQueue {
-					row.Warnings = append(row.Warnings, "Automatic library sync is paused.")
-				}
-				row.Warnings = append(row.Warnings, "Awaiting background analysis…")
+				row.Warnings = append(row.Warnings, "TMDB analysis scheduled. Awaiting manual retry…")
 				if entry.Attempts > 0 {
 					row.Attempts = entry.Attempts
+				}
+				if entry.Fingerprint != fingerprint {
+					row.Warnings = append(row.Warnings, "Metadata may be outdated. Re-run TMDB analysis.")
 				}
 			}
 		} else {
@@ -259,6 +245,10 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 	collection.QueueDepth = s.analysis.QueueDepth()
 	collection.TrackerReadiness = buildTrackerReadiness(collection.MetadataConfigured, collection.RadarrAvailable, movies, mediaInfoScan)
+
+	if analyzer != nil && collection.Message == "" && completeCount == 0 && pendingCount == 0 && scheduledCount == 0 {
+		collection.Message = "TMDB analysis has not been run yet. Use the TMDB button to analyze specific titles."
+	}
 
 	if collection.AdultCount == 0 && analyzer != nil && completeCount == len(collection.Rows) {
 		collection.Message = "No adult content detected in your library."
