@@ -75,6 +75,11 @@
             border-radius: 8px;
             background: transparent;
         }
+        .nav-sub a.active {
+            background: rgba(78,155,255,0.18);
+            color: var(--text);
+            font-weight: 600;
+        }
         .nav-sub a:hover,
         .nav-sub a:focus {
             background: rgba(78,155,255,0.1);
@@ -422,7 +427,7 @@
                 {{if and (eq .Title "Settings") .Subnav}}
                 <div class="nav-sub">
                     {{range .Subnav}}
-                    <a href="{{.Href}}">{{.Label}}</a>
+                    <a href="{{.Href}}" {{if .Active}}class="active"{{end}}>{{.Label}}</a>
                     {{end}}
                 </div>
                 {{end}}
