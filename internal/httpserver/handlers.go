@@ -54,31 +54,33 @@ type progressState struct {
 }
 
 type moviesPageData struct {
-	Title              string
-	Movies             []movieRow
-	Message            string
-	AdultCount         int
-	MetadataConfigured bool
-	Flash              *flash
-	Progress           progressState
-	QueueDepth         int
-	RadarrBaseURL      string
-	Page               int
-	PerPage            int
-	TotalPages         int
-	Total              int
-	RangeStart         int
-	RangeEnd           int
-	HasNext            bool
-	HasPrev            bool
-	NextPage           int
-	PrevPage           int
-	PreservedParams    []queryParam
-	PerPageParam       string
-	ActiveSort         string
-	SortLinks          map[string]string
-	StatusFilter       string
-	SyncPaused         bool
+	Title                   string
+	Movies                  []movieRow
+	Message                 string
+	AdultCount              int
+	MetadataConfigured      bool
+	Flash                   *flash
+	Progress                progressState
+	QueueDepth              int
+	RadarrBaseURL           string
+	Page                    int
+	PerPage                 int
+	TotalPages              int
+	Total                   int
+	RangeStart              int
+	RangeEnd                int
+	HasNext                 bool
+	HasPrev                 bool
+	NextPage                int
+	PrevPage                int
+	PreservedParams         []queryParam
+	PerPageParam            string
+	ActiveSort              string
+	SortLinks               map[string]string
+	StatusFilter            string
+	SyncPaused              bool
+	UploadAssistantEnabled  bool
+	UploadAssistantTrackers []string
 }
 
 type workStatusPageData struct {
@@ -94,30 +96,32 @@ type workStatusPageData struct {
 }
 
 type moviesStatusResponse struct {
-	Progress           progressState     `json:"progress"`
-	QueueDepth         int               `json:"queueDepth"`
-	AdultCount         int               `json:"adultCount"`
-	MetadataConfigured bool              `json:"metadataConfigured"`
-	Message            string            `json:"message,omitempty"`
-	Error              string            `json:"error,omitempty"`
-	Movies             []movieRow        `json:"movies"`
-	Page               int               `json:"page"`
-	PerPage            int               `json:"perPage"`
-	TotalPages         int               `json:"totalPages"`
-	Total              int               `json:"total"`
-	RadarrAvailable    bool              `json:"radarrAvailable"`
-	TrackerReadiness   []trackerStatus   `json:"trackerReadiness"`
-	RangeStart         int               `json:"rangeStart"`
-	RangeEnd           int               `json:"rangeEnd"`
-	HasNext            bool              `json:"hasNext"`
-	HasPrev            bool              `json:"hasPrev"`
-	NextPage           int               `json:"nextPage"`
-	PrevPage           int               `json:"prevPage"`
-	PerPageParam       string            `json:"perPageParam"`
-	ActiveSort         string            `json:"activeSort"`
-	SortLinks          map[string]string `json:"sortLinks"`
-	StatusFilter       string            `json:"statusFilter"`
-	SyncPaused         bool              `json:"syncPaused"`
+	Progress                progressState     `json:"progress"`
+	QueueDepth              int               `json:"queueDepth"`
+	AdultCount              int               `json:"adultCount"`
+	MetadataConfigured      bool              `json:"metadataConfigured"`
+	Message                 string            `json:"message,omitempty"`
+	Error                   string            `json:"error,omitempty"`
+	Movies                  []movieRow        `json:"movies"`
+	Page                    int               `json:"page"`
+	PerPage                 int               `json:"perPage"`
+	TotalPages              int               `json:"totalPages"`
+	Total                   int               `json:"total"`
+	RadarrAvailable         bool              `json:"radarrAvailable"`
+	TrackerReadiness        []trackerStatus   `json:"trackerReadiness"`
+	RangeStart              int               `json:"rangeStart"`
+	RangeEnd                int               `json:"rangeEnd"`
+	HasNext                 bool              `json:"hasNext"`
+	HasPrev                 bool              `json:"hasPrev"`
+	NextPage                int               `json:"nextPage"`
+	PrevPage                int               `json:"prevPage"`
+	PerPageParam            string            `json:"perPageParam"`
+	ActiveSort              string            `json:"activeSort"`
+	SortLinks               map[string]string `json:"sortLinks"`
+	StatusFilter            string            `json:"statusFilter"`
+	SyncPaused              bool              `json:"syncPaused"`
+	UploadAssistantEnabled  bool              `json:"uploadAssistantEnabled"`
+	UploadAssistantTrackers []string          `json:"uploadAssistantTrackers"`
 }
 
 type queryParam struct {
@@ -166,6 +170,16 @@ type uploadAssistantReadyPageData struct {
 	ScanError     string
 	RadarrBaseURL string
 	Flash         *flash
+}
+
+func (s *Server) availableUploadAssistantTrackers() []string {
+	trackers := []string{"BHD", "ATH"}
+	if s.uaScanner != nil {
+		if configured := s.uaScanner.Trackers(); len(configured) > 0 {
+			trackers = append([]string(nil), configured...)
+		}
+	}
+	return trackers
 }
 
 type settingsPageData struct {
@@ -1664,30 +1678,32 @@ func (s *Server) handleMovies(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := moviesPageData{
-		Title:              "Library",
-		Movies:             rows,
-		Message:            collection.Message,
-		AdultCount:         collection.AdultCount,
-		MetadataConfigured: collection.MetadataConfigured,
-		Progress:           collection.Progress,
-		QueueDepth:         collection.QueueDepth,
-		RadarrBaseURL:      collection.RadarrBaseURL,
-		Page:               currentPage,
-		PerPage:            perPage,
-		TotalPages:         totalPages,
-		Total:              total,
-		RangeStart:         rangeStart,
-		RangeEnd:           rangeEnd,
-		HasNext:            hasNext,
-		HasPrev:            hasPrev,
-		NextPage:           nextPage,
-		PrevPage:           prevPage,
-		PreservedParams:    preserved,
-		PerPageParam:       perPageParam,
-		ActiveSort:         sortKey,
-		SortLinks:          sortLinks,
-		StatusFilter:       statusFilter,
-		SyncPaused:         s.isLibrarySyncPaused(),
+		Title:                   "Library",
+		Movies:                  rows,
+		Message:                 collection.Message,
+		AdultCount:              collection.AdultCount,
+		MetadataConfigured:      collection.MetadataConfigured,
+		Progress:                collection.Progress,
+		QueueDepth:              collection.QueueDepth,
+		RadarrBaseURL:           collection.RadarrBaseURL,
+		Page:                    currentPage,
+		PerPage:                 perPage,
+		TotalPages:              totalPages,
+		Total:                   total,
+		RangeStart:              rangeStart,
+		RangeEnd:                rangeEnd,
+		HasNext:                 hasNext,
+		HasPrev:                 hasPrev,
+		NextPage:                nextPage,
+		PrevPage:                prevPage,
+		PreservedParams:         preserved,
+		PerPageParam:            perPageParam,
+		ActiveSort:              sortKey,
+		SortLinks:               sortLinks,
+		StatusFilter:            statusFilter,
+		SyncPaused:              s.isLibrarySyncPaused(),
+		UploadAssistantEnabled:  collection.UploadAssistantEnabled,
+		UploadAssistantTrackers: collection.UploadAssistantTrackers,
 	}
 
 	if statusCode != http.StatusOK {
@@ -1719,12 +1735,7 @@ func (s *Server) handleUploadAssistantReady(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	trackers := []string{"BHD", "ATH"}
-	if s.uaScanner != nil {
-		if configured := s.uaScanner.Trackers(); len(configured) > 0 {
-			trackers = configured
-		}
-	}
+	trackers := s.availableUploadAssistantTrackers()
 
 	movies := make([]radarr.Movie, 0, len(collection.Rows))
 	for _, row := range collection.Rows {
@@ -2144,30 +2155,32 @@ func (s *Server) handleMoviesStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := moviesStatusResponse{
-		Progress:           collection.Progress,
-		QueueDepth:         collection.QueueDepth,
-		AdultCount:         collection.AdultCount,
-		MetadataConfigured: collection.MetadataConfigured,
-		Message:            collection.Message,
-		Movies:             rows,
-		Page:               currentPage,
-		PerPage:            perPage,
-		TotalPages:         totalPages,
-		Total:              total,
-		RadarrAvailable:    collection.RadarrAvailable,
-		TrackerReadiness:   collection.TrackerReadiness,
-		Error:              apiErr,
-		RangeStart:         rangeStart,
-		RangeEnd:           rangeEnd,
-		HasNext:            hasNext,
-		HasPrev:            hasPrev,
-		NextPage:           nextPage,
-		PrevPage:           prevPage,
-		PerPageParam:       perPageParam,
-		ActiveSort:         sortKey,
-		SortLinks:          buildSortLinks(q, perPageParam, perPage),
-		StatusFilter:       statusFilter,
-		SyncPaused:         s.isLibrarySyncPaused(),
+		Progress:                collection.Progress,
+		QueueDepth:              collection.QueueDepth,
+		AdultCount:              collection.AdultCount,
+		MetadataConfigured:      collection.MetadataConfigured,
+		Message:                 collection.Message,
+		Movies:                  rows,
+		Page:                    currentPage,
+		PerPage:                 perPage,
+		TotalPages:              totalPages,
+		Total:                   total,
+		RadarrAvailable:         collection.RadarrAvailable,
+		TrackerReadiness:        collection.TrackerReadiness,
+		Error:                   apiErr,
+		RangeStart:              rangeStart,
+		RangeEnd:                rangeEnd,
+		HasNext:                 hasNext,
+		HasPrev:                 hasPrev,
+		NextPage:                nextPage,
+		PrevPage:                prevPage,
+		PerPageParam:            perPageParam,
+		ActiveSort:              sortKey,
+		SortLinks:               buildSortLinks(q, perPageParam, perPage),
+		StatusFilter:            statusFilter,
+		SyncPaused:              s.isLibrarySyncPaused(),
+		UploadAssistantEnabled:  collection.UploadAssistantEnabled,
+		UploadAssistantTrackers: collection.UploadAssistantTrackers,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

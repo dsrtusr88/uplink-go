@@ -7,7 +7,10 @@
 {{end}}
 
 {{define "movies.content"}}
-<div class="card" id="movies-table-card" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}" data-active-sort="{{.ActiveSort}}" data-status-filter="{{.StatusFilter}}" data-per-page-param="{{.PerPageParam}}">
+{{$uaEnabled := .UploadAssistantEnabled}}
+{{$uaTrackers := .UploadAssistantTrackers}}
+{{$uaTrackerCount := len $uaTrackers}}
+<div class="card" id="movies-table-card" data-refresh-interval="5000" data-current-page="{{.Page}}" data-per-page="{{.PerPage}}" data-total-pages="{{.TotalPages}}" data-total="{{.Total}}" data-active-sort="{{.ActiveSort}}" data-status-filter="{{.StatusFilter}}" data-per-page-param="{{.PerPageParam}}" data-ua-enabled="{{if $uaEnabled}}true{{else}}false{{end}}" data-ua-trackers="{{range $idx, $tracker := $uaTrackers}}{{if $idx}},{{end}}{{$tracker}}{{end}}">
     <h2>Indexed Movies</h2>
     <p class="muted" id="movies-status-message" {{if not .Message}}style="display:none;"{{end}}>{{.Message}}</p>
     <div class="table-controls">
@@ -100,7 +103,25 @@
                         {{end}}
                     </td>
                     <td>
-                        <button type="button" class="button-secondary button-small movie-update" data-movie-id="{{.ID}}">Update</button>
+                        <div class="movie-actions">
+                            <button type="button" class="button-secondary button-small movie-update" data-movie-id="{{.ID}}">Update</button>
+                            {{if $uaEnabled}}
+                            <div class="ua-actions">
+                                {{if .HasFile}}
+                                    {{$movie := .}}
+                                    {{if gt $uaTrackerCount 0}}
+                                        {{range $idx, $tracker := $uaTrackers}}
+                                        <button type="button" class="button-secondary button-small movie-ua-launch" data-movie-id="{{$movie.ID}}"{{if $tracker}} data-tracker="{{$tracker}}"{{end}}>Launch UA{{if and (gt $uaTrackerCount 1) $tracker}} ({{$tracker}}){{end}}</button>
+                                        {{end}}
+                                    {{else}}
+                                        <button type="button" class="button-secondary button-small movie-ua-launch" data-movie-id="{{.ID}}">Launch UA</button>
+                                    {{end}}
+                                {{else}}
+                                    <button type="button" class="button-secondary button-small" disabled title="Movie file is unavailable.">Launch UA</button>
+                                {{end}}
+                            </div>
+                            {{end}}
+                        </div>
                     </td>
                 </tr>
                 {{end}}
@@ -152,6 +173,48 @@ document.addEventListener('DOMContentLoaded', () => {
     const defaultMessageClasses = statusMessageEl ? statusMessageEl.className : '';
     const refreshAttr = parseInt(tableCard.dataset.refreshInterval || '5000', 10);
     const POLL_INTERVAL_MS = Number.isFinite(refreshAttr) && refreshAttr > 0 ? refreshAttr : 5000;
+
+    function cleanTrackerList(list) {
+        if (!Array.isArray(list)) {
+            return [];
+        }
+        const seen = new Set();
+        const result = [];
+        list.forEach((entry) => {
+            if (typeof entry !== 'string') {
+                return;
+            }
+            const trimmed = entry.trim();
+            if (!trimmed) {
+                return;
+            }
+            const key = trimmed.toLowerCase();
+            if (seen.has(key)) {
+                return;
+            }
+            seen.add(key);
+            result.push(trimmed);
+        });
+        return result;
+    }
+
+    function parseTrackers(raw) {
+        if (typeof raw !== 'string' || raw.trim() === '') {
+            return [];
+        }
+        const parts = raw.split(',').map((part) => part.trim()).filter((part) => part.length > 0);
+        return cleanTrackerList(parts);
+    }
+
+    let uaEnabled = (tableCard.dataset.uaEnabled || '').toLowerCase() === 'true';
+    let uaTrackers = parseTrackers(tableCard.dataset.uaTrackers || '');
+
+    function updateUploadAssistantDataset() {
+        tableCard.dataset.uaEnabled = uaEnabled ? 'true' : 'false';
+        tableCard.dataset.uaTrackers = uaTrackers.join(',');
+    }
+
+    updateUploadAssistantDataset();
 
     const params = new URLSearchParams(window.location.search);
     let currentPage = parseInt(params.get('page') || tableCard.dataset.currentPage || '1', 10);
@@ -417,6 +480,10 @@ document.addEventListener('DOMContentLoaded', () => {
             tr.appendChild(warningsCell);
 
             const actionCell = createCell();
+            const actionWrapper = document.createElement('div');
+            actionWrapper.className = 'movie-actions';
+            actionCell.appendChild(actionWrapper);
+
             const updateButton = document.createElement('button');
             updateButton.type = 'button';
             updateButton.className = 'button-secondary button-small movie-update';
@@ -433,7 +500,48 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!movieId) {
                 updateButton.disabled = true;
             }
-            actionCell.appendChild(updateButton);
+            actionWrapper.appendChild(updateButton);
+
+            if (uaEnabled) {
+                const uaContainer = document.createElement('div');
+                uaContainer.className = 'ua-actions';
+                const hasFile = Boolean(row.hasFile);
+                if (!hasFile) {
+                    const disabledButton = document.createElement('button');
+                    disabledButton.type = 'button';
+                    disabledButton.className = 'button-secondary button-small';
+                    disabledButton.disabled = true;
+                    disabledButton.title = 'Movie file is unavailable.';
+                    disabledButton.textContent = 'Launch UA';
+                    uaContainer.appendChild(disabledButton);
+                } else {
+                    const trackers = uaTrackers.length > 0 ? uaTrackers : [''];
+                    trackers.forEach((tracker) => {
+                        const launchButton = document.createElement('button');
+                        launchButton.type = 'button';
+                        launchButton.className = 'button-secondary button-small movie-ua-launch';
+                        if (tracker) {
+                            launchButton.dataset.tracker = tracker;
+                            if (uaTrackers.length > 1) {
+                                launchButton.textContent = `Launch UA (${tracker})`;
+                            } else {
+                                launchButton.textContent = 'Launch UA';
+                            }
+                        } else {
+                            launchButton.textContent = 'Launch UA';
+                        }
+                        launchButton.dataset.movieId = movieId > 0 ? movieId.toString() : '';
+                        if (!movieId) {
+                            launchButton.disabled = true;
+                        }
+                        uaContainer.appendChild(launchButton);
+                    });
+                }
+                if (uaContainer.childNodes.length > 0) {
+                    actionWrapper.appendChild(uaContainer);
+                }
+            }
+
             tr.appendChild(actionCell);
 
             tableBody.appendChild(tr);
@@ -443,6 +551,18 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderStatus(data) {
         const isError = Boolean(data.error);
         setMessage(data.error || data.message || '', isError);
+
+        if (Object.prototype.hasOwnProperty.call(data, 'uploadAssistantEnabled')) {
+            uaEnabled = Boolean(data.uploadAssistantEnabled);
+        }
+        if (Object.prototype.hasOwnProperty.call(data, 'uploadAssistantTrackers')) {
+            if (Array.isArray(data.uploadAssistantTrackers)) {
+                uaTrackers = cleanTrackerList(data.uploadAssistantTrackers);
+            } else {
+                uaTrackers = [];
+            }
+        }
+        updateUploadAssistantDataset();
 
         renderTable(data.movies || []);
 
@@ -545,6 +665,32 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    async function queueUploadAssistantJob(movieId, tracker) {
+        const payload = { movieId };
+        if (tracker) {
+            payload.tracker = tracker;
+        }
+        const response = await fetch('/api/upload-assistant/jobs', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json'
+            },
+            body: JSON.stringify(payload)
+        });
+        let data = {};
+        try {
+            data = await response.json();
+        } catch (err) {
+            data = {};
+        }
+        if (!response.ok) {
+            const message = data && typeof data.error === 'string' && data.error ? data.error : 'Failed to start Upload Assistant job.';
+            throw new Error(message);
+        }
+        return data;
+    }
+
     if (filterSelect) {
         filterSelect.addEventListener('change', () => {
             activeFilter = filterSelect.value || '';
@@ -566,41 +712,73 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     tableBody.addEventListener('click', async (event) => {
-        const target = event.target;
-        if (!(target instanceof HTMLButtonElement)) {
+        const targetEl = event.target;
+        if (!(targetEl instanceof HTMLElement)) {
             return;
         }
-        if (!target.classList.contains('movie-update')) {
+
+        const updateButton = targetEl.closest('button.movie-update');
+        if (updateButton instanceof HTMLButtonElement) {
+            const movieId = parseInt(updateButton.dataset.movieId || '', 10);
+            if (!Number.isFinite(movieId) || movieId <= 0) {
+                return;
+            }
+            const originalText = updateButton.textContent;
+            updateButton.disabled = true;
+            updateButton.textContent = 'Queuing…';
+            try {
+                const response = await fetch(`/api/movies/analyze?id=${movieId}`, { method: 'POST', headers: { 'Accept': 'application/json' } });
+                let payload = {};
+                try {
+                    payload = await response.json();
+                } catch (err) {
+                    payload = {};
+                }
+                if (!response.ok) {
+                    handleError(payload.error || 'Failed to queue metadata update.');
+                    updateButton.disabled = false;
+                    updateButton.textContent = originalText;
+                    return;
+                }
+                setMessage('Metadata update queued.', false);
+                await fetchStatus();
+            } catch (err) {
+                console.error('movie update failed', err);
+                handleError('Failed to queue metadata update.');
+                updateButton.disabled = false;
+                updateButton.textContent = originalText;
+            }
             return;
         }
-        const movieId = parseInt(target.dataset.movieId || '', 10);
+
+        const uaButton = targetEl.closest('button.movie-ua-launch');
+        if (!(uaButton instanceof HTMLButtonElement)) {
+            return;
+        }
+        const movieId = parseInt(uaButton.dataset.movieId || '', 10);
         if (!Number.isFinite(movieId) || movieId <= 0) {
             return;
         }
-        const originalText = target.textContent;
-        target.disabled = true;
-        target.textContent = 'Queuing…';
+        const tracker = (uaButton.dataset.tracker || '').trim();
+        const originalText = uaButton.textContent;
+        uaButton.disabled = true;
+        uaButton.textContent = 'Launching…';
         try {
-            const response = await fetch(`/api/movies/analyze?id=${movieId}`, { method: 'POST', headers: { 'Accept': 'application/json' } });
-            let payload = {};
-            try {
-                payload = await response.json();
-            } catch (err) {
-                payload = {};
+            await queueUploadAssistantJob(movieId, tracker);
+            const trackerLabel = tracker || (uaTrackers.length === 1 ? uaTrackers[0] : '');
+            if (trackerLabel) {
+                setMessage(`Upload Assistant job started for ${trackerLabel}.`, false);
+            } else {
+                setMessage('Upload Assistant job started.', false);
             }
-            if (!response.ok) {
-                handleError(payload.error || 'Failed to queue metadata update.');
-                target.disabled = false;
-                target.textContent = originalText;
-                return;
-            }
-            setMessage('Metadata update queued.', false);
             await fetchStatus();
         } catch (err) {
-            console.error('movie update failed', err);
-            handleError('Failed to queue metadata update.');
-            target.disabled = false;
-            target.textContent = originalText;
+            console.error('upload assistant job failed', err);
+            const message = err instanceof Error && err.message ? err.message : 'Failed to start Upload Assistant job.';
+            setMessage(message, true);
+        } finally {
+            uaButton.disabled = false;
+            uaButton.textContent = originalText || 'Launch UA';
         }
     });
 
