@@ -49,10 +49,42 @@ func path() (string, error) {
 	}
 
 	dir := filepath.Join(string(os.PathSeparator), "config")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if resolved, err := ensureWritableConfigDir(dir); err == nil {
+		return filepath.Join(resolved, "config.yaml"), nil
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "config.yaml"), nil
+	fallback := filepath.Join(cwd, "config")
+	resolved, err := ensureWritableConfigDir(fallback)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolved, "config.yaml"), nil
+}
+
+func ensureWritableConfigDir(dir string) (string, error) {
+	abs := dir
+	if !filepath.IsAbs(abs) {
+		resolved, err := filepath.Abs(abs)
+		if err != nil {
+			return "", err
+		}
+		abs = resolved
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return "", err
+	}
+	probe := filepath.Join(abs, ".write_test")
+	if err := os.WriteFile(probe, []byte{}, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Remove(probe); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return abs, nil
 }
 
 // Load reads config from file; if missing, it also seeds from env vars.
