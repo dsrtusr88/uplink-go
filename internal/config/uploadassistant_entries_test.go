@@ -42,6 +42,46 @@ func TestBuildUploadAssistantConfig(t *testing.T) {
 	}
 }
 
+func TestBuildUploadAssistantConfigNormalizesTrackers(t *testing.T) {
+	entries := []UploadAssistantEntry{
+		{Section: "TRACKERS", Key: "default_trackers", Type: UploadAssistantValueString, Value: "ptp, invalid, bhd"},
+		{Section: "TRACKERS", Subsection: "ptp", Key: "api_key", Type: UploadAssistantValueString, Value: "xyz"},
+		{Section: "TRACKERS", Subsection: "BHD", Key: "anon", Type: UploadAssistantValueBool, Value: "false"},
+		{Section: "TRACKERS", Key: "allow_fallback", Type: UploadAssistantValueBool, Value: "true"},
+	}
+
+	got, err := BuildUploadAssistantConfig(entries)
+	if err != nil {
+		t.Fatalf("BuildUploadAssistantConfig: %v", err)
+	}
+
+	if !strings.Contains(got, "\"default_trackers\": \"PTP, BHD\"") {
+		t.Fatalf("expected sanitized default trackers, got:\n%s", got)
+	}
+	if !strings.Contains(got, "\"PTP\": {") || !strings.Contains(got, "\"BHD\": {") {
+		t.Fatalf("expected tracker subsections to be normalized, got:\n%s", got)
+	}
+	if !strings.Contains(got, "\"allow_fallback\": True") {
+		t.Fatalf("expected other TRACKERS fields to remain, got:\n%s", got)
+	}
+}
+
+func TestBuildUploadAssistantConfigAddsMissingDefaultTrackers(t *testing.T) {
+	entries := []UploadAssistantEntry{
+		{Section: "TRACKERS", Subsection: "ath", Key: "api_key", Type: UploadAssistantValueString, Value: "abc"},
+		{Section: "TRACKERS", Subsection: "BHD", Key: "api_key", Type: UploadAssistantValueString, Value: "xyz"},
+	}
+
+	got, err := BuildUploadAssistantConfig(entries)
+	if err != nil {
+		t.Fatalf("BuildUploadAssistantConfig: %v", err)
+	}
+
+	if !strings.Contains(got, "\"default_trackers\": \"ATH, BHD\"") {
+		t.Fatalf("expected default trackers to include active subsections, got:\n%s", got)
+	}
+}
+
 func TestUploadAssistantConfigPyPrefersEntries(t *testing.T) {
 	cfg := Config{
 		UploadAssistantConfig: "legacy",
