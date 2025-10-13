@@ -22,6 +22,13 @@ type mediaInfoCacheEntry struct {
 	fetched time.Time
 }
 
+type mediaInfoScanSummary struct {
+	RunnerAvailable bool
+	Attempted       bool
+	Successes       int
+	Failures        map[int]error
+}
+
 func (s *Server) mediaInfoRunner() *mediainfo.Runner {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -37,32 +44,36 @@ func (s *Server) mediaRoot() string {
 	return strings.TrimSpace(s.cfg.MediaRoot)
 }
 
-func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) map[int]error {
+func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) mediaInfoScanSummary {
+	summary := mediaInfoScanSummary{}
 	runner := s.mediaInfoRunner()
+	summary.RunnerAvailable = runner != nil
 	if runner == nil || len(movies) == 0 {
-		return nil
+		return summary
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	failures := make(map[int]error)
 	for i := range movies {
 		movie := &movies[i]
 		if !movie.HasFile || movie.MovieFile.ID == 0 {
 			continue
 		}
+		summary.Attempted = true
 		info, err := s.lookupMediaInfo(ctx, movie.MovieFile)
 		if err != nil {
-			failures[movie.ID] = err
+			if summary.Failures == nil {
+				summary.Failures = make(map[int]error)
+			}
+			summary.Failures[movie.ID] = err
 			continue
 		}
+		summary.Successes++
 		movie.MovieFile.MediaInfo = mergeMediaInfo(info, movie.MovieFile.MediaInfo)
 	}
-	if len(failures) == 0 {
-		return nil
-	}
-	return failures
+
+	return summary
 }
 
 func (s *Server) lookupMediaInfo(ctx context.Context, file radarr.MovieFile) (radarr.MediaInfo, error) {
