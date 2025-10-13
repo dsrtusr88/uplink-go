@@ -41,6 +41,10 @@ type Server struct {
 	templates *templateStore
 	analysis  *analysisCoordinator
 
+	mediaInfoQueue    chan mediaInfoJob
+	mediaInfoQueueMu  sync.Mutex
+	mediaInfoInFlight map[int]struct{}
+
 	mu    sync.RWMutex
 	cfg   *config.Config
 	rad   *radarr.Client
@@ -92,15 +96,17 @@ func New() (*Server, error) {
 	syncCtx, cancel := context.WithCancel(context.Background())
 
 	srv := &Server{
-		router:         http.NewServeMux(),
-		templates:      templates,
-		cfg:            cfg,
-		analysis:       newAnalysisCoordinator(256, *cfg),
-		syncCtx:        syncCtx,
-		syncCancel:     cancel,
-		mediaInfoCache: make(map[string]mediaInfoCacheEntry),
-		uaRunner:       uploadassistant.NewRunner(),
-		uaScanner:      uploadassistant.NewScanner(nil, uploadassistant.WithTTL(uploadAssistantScanTTL)),
+		router:            http.NewServeMux(),
+		templates:         templates,
+		cfg:               cfg,
+		analysis:          newAnalysisCoordinator(256, *cfg),
+		syncCtx:           syncCtx,
+		syncCancel:        cancel,
+		mediaInfoCache:    make(map[string]mediaInfoCacheEntry),
+		mediaInfoQueue:    make(chan mediaInfoJob, 128),
+		mediaInfoInFlight: make(map[int]struct{}),
+		uaRunner:          uploadassistant.NewRunner(),
+		uaScanner:         uploadassistant.NewScanner(nil, uploadassistant.WithTTL(uploadAssistantScanTTL)),
 	}
 	if dir := templates.Source(); dir != "" {
 		log.Printf("httpserver: using templates from %s", dir)
@@ -109,6 +115,7 @@ func New() (*Server, error) {
 	srv.rebuildIntegrations()
 	srv.analysis.Start(srv)
 	srv.startLibrarySync()
+	srv.startMediaInfoWorkers()
 	srv.wrapped = srv.withMiddlewares(srv.router)
 
 	return srv, nil
@@ -287,6 +294,10 @@ func (s *Server) rebuildIntegrationsLocked() {
 	s.mediaInfoCacheMu.Lock()
 	s.mediaInfoCache = make(map[string]mediaInfoCacheEntry)
 	s.mediaInfoCacheMu.Unlock()
+
+	s.mediaInfoQueueMu.Lock()
+	s.mediaInfoInFlight = make(map[int]struct{})
+	s.mediaInfoQueueMu.Unlock()
 
 	if s.cfg == nil {
 		return
