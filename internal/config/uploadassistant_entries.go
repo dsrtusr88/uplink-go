@@ -152,6 +152,123 @@ type uaSection struct {
 	Subsections map[string]map[string]string
 }
 
+type trackerDefaultState struct {
+	provided bool
+	order    []string
+}
+
+func normalizeTrackerCode(code string) string {
+	return strings.ToUpper(strings.TrimSpace(code))
+}
+
+func parseTrackerList(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '\n'
+	})
+	if len(parts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(parts))
+	seen := make(map[string]struct{})
+	for _, part := range parts {
+		normalized := normalizeTrackerCode(strings.Trim(part, "\"'[]"))
+		if normalized == "" {
+			continue
+		}
+		if _, ok := seen[normalized]; ok {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func finalizeTrackerSection(section *uaSection, defaults trackerDefaultState) {
+	if section == nil {
+		return
+	}
+
+	if len(section.Subsections) == 0 {
+		if defaults.provided {
+			section.Values["default_trackers"] = strconv.Quote("")
+		}
+		return
+	}
+
+	normalizedSubs := make(map[string]map[string]string, len(section.Subsections))
+	active := make(map[string]struct{}, len(section.Subsections))
+	for name, entries := range section.Subsections {
+		if len(entries) == 0 {
+			continue
+		}
+		normalized := normalizeTrackerCode(name)
+		if normalized == "" {
+			continue
+		}
+		active[normalized] = struct{}{}
+		normalizedSubs[normalized] = entries
+	}
+	section.Subsections = normalizedSubs
+
+	if len(active) == 0 {
+		if defaults.provided {
+			section.Values["default_trackers"] = strconv.Quote("")
+		} else {
+			delete(section.Values, "default_trackers")
+		}
+		return
+	}
+
+	finalOrder := make([]string, 0, len(active))
+	seen := make(map[string]struct{}, len(active))
+	for _, code := range defaults.order {
+		normalized := normalizeTrackerCode(code)
+		if normalized == "" {
+			continue
+		}
+		if _, ok := active[normalized]; !ok {
+			continue
+		}
+		if _, ok := seen[normalized]; ok {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		finalOrder = append(finalOrder, normalized)
+	}
+
+	if len(finalOrder) != len(active) {
+		missing := make([]string, 0, len(active)-len(finalOrder))
+		for code := range active {
+			if _, ok := seen[code]; ok {
+				continue
+			}
+			missing = append(missing, code)
+			seen[code] = struct{}{}
+		}
+		sort.Strings(missing)
+		finalOrder = append(finalOrder, missing...)
+	}
+
+	if len(finalOrder) == 0 {
+		if defaults.provided {
+			section.Values["default_trackers"] = strconv.Quote("")
+		} else {
+			delete(section.Values, "default_trackers")
+		}
+		return
+	}
+
+	section.Values["default_trackers"] = strconv.Quote(strings.Join(finalOrder, ", "))
+}
+
 func ensureSection(m map[string]*uaSection, section string) *uaSection {
 	sec, ok := m[section]
 	if !ok {
@@ -169,10 +286,24 @@ func ensureSection(m map[string]*uaSection, section string) *uaSection {
 // provided an empty string is returned so callers can avoid writing config.py.
 func BuildUploadAssistantConfig(entries []UploadAssistantEntry) (string, error) {
 	sections := make(map[string]*uaSection)
+	trackerDefaults := trackerDefaultState{}
 	for _, raw := range entries {
 		entry := raw.normalized()
 		if entry.Section == "" || entry.Key == "" {
 			continue
+		}
+		if strings.EqualFold(entry.Section, "TRACKERS") {
+			if entry.Subsection != "" {
+				normalized := normalizeTrackerCode(entry.Subsection)
+				if normalized == "" {
+					continue
+				}
+				entry.Subsection = normalized
+			} else if strings.EqualFold(entry.Key, "default_trackers") {
+				trackerDefaults.provided = true
+				trackerDefaults.order = parseTrackerList(entry.Value)
+				entry.Value = strings.Join(trackerDefaults.order, ", ")
+			}
 		}
 		if !entry.Type.Valid() {
 			return "", fmt.Errorf("invalid Upload Assistant value type %q", entry.Type)
@@ -196,6 +327,10 @@ func BuildUploadAssistantConfig(entries []UploadAssistantEntry) (string, error) 
 
 	if len(sections) == 0 {
 		return "", nil
+	}
+
+	if trackerSection, ok := sections["TRACKERS"]; ok {
+		finalizeTrackerSection(trackerSection, trackerDefaults)
 	}
 
 	// Render deterministically by sorting sections, subsections, and keys.
