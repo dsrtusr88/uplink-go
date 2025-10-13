@@ -87,6 +87,71 @@
                 <p class="muted">Define sections, optional subsections, and keys to build <code>data/config.py</code> automatically.</p>
                 <p class="muted">The TMDB API key above is reused automatically as <code>DEFAULT.tmdb_api</code> unless you override it here.</p>
             </div>
+            <div class="ua-builder" id="ua-builder">
+                <h4 style="margin:0 0 8px;">Start from example-config.py</h4>
+                <p class="muted" style="margin:0 0 12px;">Pick presets from the bundled Upload Assistant example configuration and adjust as needed.</p>
+                <div class="ua-builder-sections">
+                    {{range .UploadAssistantBuilder}}
+                    <details class="ua-builder-section">
+                        <summary>
+                            <span>{{.Label}}</span>
+                            {{if .Description}}<span class="muted"> &ndash; {{.Description}}</span>{{end}}
+                        </summary>
+                        {{if .Entries}}
+                        <div class="ua-builder-entries">
+                            {{range .Entries}}
+                            <div class="ua-builder-entry">
+                                <div class="ua-builder-entry-label">
+                                    <code>{{.Section}}{{if .Subsection}}.{{.Subsection}}{{end}}.{{.Key}}</code>
+                                    <span class="muted">{{.Type.Label}} &bull; Default: <code>{{.DefaultDisplay}}</code></span>
+                                </div>
+                                <div>
+                                    <button type="button" class="button-secondary button-small ua-builder-add"
+                                        data-section="{{.Section}}"
+                                        data-subsection="{{.Subsection}}"
+                                        data-key="{{.Key}}"
+                                        data-type="{{.Type}}"
+                                        data-value="{{.Value}}"
+                                        data-values='{{.ValuesJSON}}'
+                                    >Add</button>
+                                </div>
+                            </div>
+                            {{end}}
+                        </div>
+                        {{end}}
+                        {{if .Subsections}}
+                        <div class="ua-builder-subsections">
+                            {{range .Subsections}}
+                            <details class="ua-builder-subsection">
+                                <summary><span>{{.Name}}</span></summary>
+                                <div class="ua-builder-entries">
+                                    {{range .Entries}}
+                                    <div class="ua-builder-entry">
+                                        <div class="ua-builder-entry-label">
+                                            <code>{{.Section}}.{{.Subsection}}.{{.Key}}</code>
+                                            <span class="muted">{{.Type.Label}} &bull; Default: <code>{{.DefaultDisplay}}</code></span>
+                                        </div>
+                                        <div>
+                                            <button type="button" class="button-secondary button-small ua-builder-add"
+                                                data-section="{{.Section}}"
+                                                data-subsection="{{.Subsection}}"
+                                                data-key="{{.Key}}"
+                                                data-type="{{.Type}}"
+                                                data-value="{{.Value}}"
+                                                data-values='{{.ValuesJSON}}'
+                                            >Add</button>
+                                        </div>
+                                    </div>
+                                    {{end}}
+                                </div>
+                            </details>
+                            {{end}}
+                        </div>
+                        {{end}}
+                    </details>
+                    {{end}}
+                </div>
+            </div>
             <div id="ua-config-entries" class="ua-entries">
                 {{range $idx, $entry := .UploadAssistantEntries}}
                 <div class="ua-entry" data-index="{{$idx}}">
@@ -178,6 +243,7 @@
             const addButton = document.getElementById('ua-add-entry');
             const nextIndexInput = document.getElementById('ua-next-index');
             const template = document.getElementById('ua-entry-template');
+            const builder = document.getElementById('ua-builder');
             if (!container || !template) {
                 return;
             }
@@ -229,6 +295,68 @@
                 toggleRow(row);
             };
 
+            const createRow = function (initial) {
+                const fragment = template.content.cloneNode(true);
+                const row = fragment.querySelector('.ua-entry');
+                if (!row) {
+                    return null;
+                }
+                const currentIndex = nextIndex;
+                nextIndex += 1;
+                nextIndexInput.value = String(nextIndex);
+                row.setAttribute('data-index', String(currentIndex));
+                row.querySelectorAll('[data-name-template]').forEach(function (el) {
+                    const templateName = el.getAttribute('data-name-template');
+                    if (!templateName) {
+                        return;
+                    }
+                    const name = templateName.replace(/__INDEX__/g, String(currentIndex));
+                    el.setAttribute('name', name);
+                });
+
+                const sectionInput = row.querySelector('[name="ua_entry_' + currentIndex + '_section"]');
+                const subsectionInput = row.querySelector('[name="ua_entry_' + currentIndex + '_subsection"]');
+                const keyInput = row.querySelector('[name="ua_entry_' + currentIndex + '_key"]');
+                const typeSelect = row.querySelector('[name="ua_entry_' + currentIndex + '_type"]');
+                const valueInput = row.querySelector('[name="ua_entry_' + currentIndex + '_value"]');
+                const listInput = row.querySelector('[name="ua_entry_' + currentIndex + '_list"]');
+
+                if (initial && typeSelect && initial.type) {
+                    typeSelect.value = initial.type;
+                }
+
+                container.appendChild(row);
+                wireRow(row);
+
+                if (initial) {
+                    if (sectionInput) {
+                        sectionInput.value = initial.section || '';
+                    }
+                    if (subsectionInput) {
+                        subsectionInput.value = initial.subsection || '';
+                    }
+                    if (keyInput) {
+                        keyInput.value = initial.key || '';
+                    }
+                    if (typeSelect && initial.type) {
+                        typeSelect.value = initial.type;
+                    }
+                    toggleRow(row);
+                    if (initial.type === 'list') {
+                        if (listInput) {
+                            listInput.value = (initial.values || []).join('\n');
+                        }
+                    } else if (valueInput) {
+                        if (initial.type === 'none') {
+                            valueInput.value = '';
+                        } else if (Object.prototype.hasOwnProperty.call(initial, 'value')) {
+                            valueInput.value = initial.value;
+                        }
+                    }
+                }
+                return row;
+            };
+
             Array.prototype.forEach.call(container.querySelectorAll('.ua-entry'), wireRow);
 
             container.addEventListener('click', function (evt) {
@@ -245,25 +373,43 @@
             if (addButton) {
                 addButton.addEventListener('click', function (evt) {
                     evt.preventDefault();
-                    const fragment = template.content.cloneNode(true);
-                    const row = fragment.querySelector('.ua-entry');
-                    if (!row) {
+                    createRow(null);
+                });
+            }
+
+            if (builder) {
+                builder.addEventListener('click', function (evt) {
+                    const addBtn = evt.target.closest('.ua-builder-add');
+                    if (!addBtn) {
                         return;
                     }
-                    const currentIndex = nextIndex;
-                    nextIndex += 1;
-                    nextIndexInput.value = String(nextIndex);
-                    row.setAttribute('data-index', String(currentIndex));
-                    row.querySelectorAll('[data-name-template]').forEach(function (el) {
-                        const templateName = el.getAttribute('data-name-template');
-                        if (!templateName) {
-                            return;
+                    evt.preventDefault();
+                    const type = addBtn.getAttribute('data-type') || 'string';
+                    const initial = {
+                        section: addBtn.getAttribute('data-section') || '',
+                        subsection: addBtn.getAttribute('data-subsection') || '',
+                        key: addBtn.getAttribute('data-key') || '',
+                        type: type,
+                        value: addBtn.getAttribute('data-value') || '',
+                        values: [],
+                    };
+                    if (type === 'list') {
+                        const raw = addBtn.getAttribute('data-values') || '[]';
+                        try {
+                            const parsed = JSON.parse(raw);
+                            if (Array.isArray(parsed)) {
+                                initial.values = parsed.map(function (item) {
+                                    return String(item);
+                                });
+                            }
+                        } catch (err) {
+                            initial.values = [];
                         }
-                        const name = templateName.replace(/__INDEX__/g, String(currentIndex));
-                        el.setAttribute('name', name);
-                    });
-                    container.appendChild(row);
-                    wireRow(row);
+                    }
+                    if (type === 'none') {
+                        initial.value = '';
+                    }
+                    createRow(initial);
                 });
             }
         });
