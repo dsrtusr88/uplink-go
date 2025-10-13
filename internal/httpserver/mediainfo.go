@@ -35,6 +35,15 @@ func (s *Server) mediaInfoRunner() *mediainfo.Runner {
 	return s.mi
 }
 
+func (s *Server) mediaInfoPath() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.cfg.MediaInfoPath)
+}
+
 func (s *Server) mediaRoot() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -42,6 +51,34 @@ func (s *Server) mediaRoot() string {
 		return ""
 	}
 	return strings.TrimSpace(s.cfg.MediaRoot)
+}
+
+func (s *Server) mediaInfoStatus() (bool, string) {
+	if s.mediaInfoRunner() == nil {
+		path := s.mediaInfoPath()
+		if path != "" {
+			return false, fmt.Sprintf("MediaInfo binary %q not found. Update the path in Settings.", path)
+		}
+		return false, "MediaInfo CLI unavailable. Install MediaInfo or set the binary path in Settings."
+	}
+
+	root := s.mediaRoot()
+	if root == "" {
+		return false, "Set the library root path in Settings so MediaInfo can resolve files."
+	}
+
+	fi, err := os.Stat(root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Sprintf("Library root %q is not accessible inside the container.", root)
+		}
+		return false, fmt.Sprintf("Unable to access library root %q: %v", root, err)
+	}
+	if !fi.IsDir() {
+		return false, fmt.Sprintf("Library root %q is not a directory.", root)
+	}
+
+	return true, fmt.Sprintf("MediaInfo CLI configured. Library root %q is accessible.", root)
 }
 
 func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) mediaInfoScanSummary {

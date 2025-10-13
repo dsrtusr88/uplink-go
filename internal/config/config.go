@@ -18,6 +18,8 @@ var DefaultUploadAssistantWorkDir = filepath.Join("third_party", "upload-assista
 type Config struct {
 	RadarrURL               string `yaml:"radarr_url"`
 	RadarrKey               string `yaml:"radarr_apikey"`
+	ProwlarrURL             string `yaml:"prowlarr_url"`
+	ProwlarrKey             string `yaml:"prowlarr_apikey"`
 	TMDBKey                 string `yaml:"tmdb_apikey"`
 	OMDBKey                 string `yaml:"omdb_apikey"`
 	IMDbKey                 string `yaml:"imdb_apikey"`
@@ -47,10 +49,42 @@ func path() (string, error) {
 	}
 
 	dir := filepath.Join(string(os.PathSeparator), "config")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if resolved, err := ensureWritableConfigDir(dir); err == nil {
+		return filepath.Join(resolved, "config.yaml"), nil
+	}
+
+	cwd, err := os.Getwd()
+	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "config.yaml"), nil
+	fallback := filepath.Join(cwd, "config")
+	resolved, err := ensureWritableConfigDir(fallback)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(resolved, "config.yaml"), nil
+}
+
+func ensureWritableConfigDir(dir string) (string, error) {
+	abs := dir
+	if !filepath.IsAbs(abs) {
+		resolved, err := filepath.Abs(abs)
+		if err != nil {
+			return "", err
+		}
+		abs = resolved
+	}
+	if err := os.MkdirAll(abs, 0o755); err != nil {
+		return "", err
+	}
+	probe := filepath.Join(abs, ".write_test")
+	if err := os.WriteFile(probe, []byte{}, 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Remove(probe); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return abs, nil
 }
 
 // Load reads config from file; if missing, it also seeds from env vars.
@@ -58,6 +92,8 @@ func Load() (*Config, error) {
 	cfg := &Config{
 		RadarrURL:              os.Getenv("RADARR_URL"),
 		RadarrKey:              os.Getenv("RADARR_APIKEY"),
+		ProwlarrURL:            os.Getenv("PROWLARR_URL"),
+		ProwlarrKey:            os.Getenv("PROWLARR_APIKEY"),
 		TMDBKey:                os.Getenv("TMDB_APIKEY"),
 		OMDBKey:                os.Getenv("OMDB_APIKEY"),
 		IMDbKey:                os.Getenv("IMDB_APIKEY"),
@@ -138,6 +174,8 @@ func (c *Config) Save() error {
 	lines := []string{
 		fmt.Sprintf("radarr_url: %s", strings.TrimSpace(c.RadarrURL)),
 		fmt.Sprintf("radarr_apikey: %s", strings.TrimSpace(c.RadarrKey)),
+		fmt.Sprintf("prowlarr_url: %s", strings.TrimSpace(c.ProwlarrURL)),
+		fmt.Sprintf("prowlarr_apikey: %s", strings.TrimSpace(c.ProwlarrKey)),
 	}
 	if c.TMDBKey != "" {
 		lines = append(lines, fmt.Sprintf("tmdb_apikey: %s", strings.TrimSpace(c.TMDBKey)))
@@ -268,6 +306,10 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.RadarrURL = value
 		case "radarr_apikey":
 			cfg.RadarrKey = value
+		case "prowlarr_url":
+			cfg.ProwlarrURL = value
+		case "prowlarr_apikey":
+			cfg.ProwlarrKey = value
 		case "tmdb_apikey":
 			cfg.TMDBKey = value
 		case "omdb_apikey":

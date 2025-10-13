@@ -21,6 +21,15 @@
             <p>Provide TMDB or OMDb keys in settings to enable adult content detection.</p>
             {{end}}
         </div>
+        <div class="status-card">
+            <h3>MediaInfo</h3>
+            {{if .MediaInfoReady}}
+            <span class="badge success">Ready</span>
+            {{else}}
+            <span class="badge error">Unavailable</span>
+            {{end}}
+            <p>{{.MediaInfoMessage}}</p>
+        </div>
     </div>
 </div>
 {{end}}
