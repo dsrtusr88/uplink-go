@@ -56,18 +56,19 @@ binary. Set `UPLINK_CONFIG_PATH` if you need to store the file elsewhere.
 | `UPLOAD_ASSISTANT_ENABLED` | Set to `true` to enable the Upload Assistant workflow without visiting the UI. |
 | `UPLOAD_ASSISTANT_PYTHON` | Override the Python interpreter used to invoke Upload Assistant (`python3` by default). |
 | `UPLOAD_ASSISTANT_WORKDIR` | Override the path to the vendored `third_party/upload-assistant` directory. |
-| `UPLOAD_ASSISTANT_CONFIG_PY` | Provide Upload Assistant&#39;s `config.py` contents. Literal newlines or `\n` escapes are accepted. |
+| `UPLOAD_ASSISTANT_CONFIG_PY` | Provide Upload Assistant&#39;s `config.py` contents when bypassing the UI builder. Literal newlines or `\n` escapes are accepted. |
 | `UPLOAD_ASSISTANT_USER_ARGS` | Optional JSON payload matching `user_args.json`. Literal newlines or `\n` escapes are accepted. |
 
 Template overrides are also supported. Point `TEMPLATE_DIR` at a directory that
 contains the `.tmpl` files and the server will load them instead of the bundled
 assets.
 
-The **Settings → Upload Assistant** section mirrors the upstream Python project
-so you can paste the exact `config.py` and `user_args.json` definitions Upload
-Assistant expects. The Go server persists those blobs and will write them to the
-vendored tree before invoking `upload.py`, keeping the workflow identical to the
-standalone assistant.
+The **Settings → Upload Assistant** section now offers a structured builder so
+you can describe sections, subsections, and keys exactly as Upload Assistant&#39;s
+`config.py` expects. Uplink renders that input into a Python dictionary before
+invoking `upload.py`, keeping the workflow identical to the standalone
+assistant. You can still paste optional `user_args.json` overrides directly when
+they&#39;re required.
 
 ## Features at a glance
 

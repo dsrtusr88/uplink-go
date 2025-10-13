@@ -150,8 +150,12 @@ func TestSettingsTemplateRendersUploadAssistantJSON(t *testing.T) {
 		t.Fatalf("parse templates: %v", err)
 	}
 
+	entryViews := makeUploadAssistantEntryViews(nil)
 	data := settingsPageData{
 		Title:                   "Settings",
+		UploadAssistantEntries:  entryViews,
+		UploadAssistantTypes:    uploadAssistantTypeOptions(),
+		UploadAssistantNextIdx:  len(entryViews),
 		UploadAssistantUserArgs: "{\n  \"entries\": []\n}",
 	}
 

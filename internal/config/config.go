@@ -29,6 +29,7 @@ type Config struct {
 	UploadAssistantPython   string `yaml:"upload_assistant_python"`
 	UploadAssistantWorkDir  string `yaml:"upload_assistant_workdir"`
 	UploadAssistantConfig   string `yaml:"upload_assistant_config_py"`
+	UploadAssistantEntries  []UploadAssistantEntry
 	UploadAssistantUserArgs string `yaml:"upload_assistant_user_args"`
 }
 
@@ -147,7 +148,20 @@ func (c *Config) Save() error {
 		fmt.Sprintf("upload_assistant_python: %s", strings.TrimSpace(c.UploadAssistantPython)),
 		fmt.Sprintf("upload_assistant_workdir: %s", strings.TrimSpace(c.UploadAssistantWorkDir)),
 	)
-	if strings.TrimSpace(c.UploadAssistantConfig) != "" {
+
+	entriesJSON, err := MarshalUploadAssistantEntries(c.UploadAssistantEntries)
+	if err != nil {
+		return err
+	}
+	wroteEntries := false
+	if strings.TrimSpace(entriesJSON) != "" {
+		wroteEntries = true
+		lines = append(lines, "upload_assistant_config_entries: |")
+		for _, line := range strings.Split(entriesJSON, "\n") {
+			lines = append(lines, "  "+line)
+		}
+	}
+	if strings.TrimSpace(c.UploadAssistantConfig) != "" && !wroteEntries {
 		lines = append(lines, "upload_assistant_config_py: |")
 		for _, line := range strings.Split(c.UploadAssistantConfig, "\n") {
 			lines = append(lines, "  "+line)
@@ -176,6 +190,7 @@ func parseConfig(data []byte, cfg *Config) error {
 		blockKey   string
 		blockLines []string
 	)
+	var blockErr error
 	flushBlock := func() {
 		if blockKey == "" {
 			return
@@ -186,6 +201,13 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.UploadAssistantConfig = strings.TrimRight(joined, "\n")
 		case "upload_assistant_user_args":
 			cfg.UploadAssistantUserArgs = strings.TrimRight(joined, "\n")
+		case "upload_assistant_config_entries":
+			entries, err := UnmarshalUploadAssistantEntries(joined)
+			if err != nil {
+				blockErr = fmt.Errorf("parse upload assistant entries: %w", err)
+			} else {
+				cfg.UploadAssistantEntries = entries
+			}
 		}
 		blockKey = ""
 		blockLines = blockLines[:0]
@@ -205,6 +227,9 @@ func parseConfig(data []byte, cfg *Config) error {
 				continue
 			}
 			flushBlock()
+			if blockErr != nil {
+				return blockErr
+			}
 		}
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
@@ -258,11 +283,20 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.UploadAssistantWorkDir = value
 		case "upload_assistant_config_py":
 			cfg.UploadAssistantConfig = value
+		case "upload_assistant_config_entries":
+			entries, err := UnmarshalUploadAssistantEntries(value)
+			if err != nil {
+				return fmt.Errorf("parse upload assistant entries: %w", err)
+			}
+			cfg.UploadAssistantEntries = entries
 		case "upload_assistant_user_args":
 			cfg.UploadAssistantUserArgs = value
 		}
 	}
 	flushBlock()
+	if blockErr != nil {
+		return blockErr
+	}
 	return scanner.Err()
 }
 

@@ -81,10 +81,88 @@
                 <p class="muted">Path to the Upload Assistant checkout.</p>
             </div>
         </div>
-        <div style="margin-top:24px;">
-            <label for="ua_config_py">config.py contents</label>
-            <textarea id="ua_config_py" name="ua_config_py" rows="12" placeholder="Paste the Upload Assistant config.py here">{{.UploadAssistantConfig}}</textarea>
-            <p class="muted">Provide the exact Python dictionary you would place in <code>data/config.py</code>.</p>
+        <div class="ua-config-builder">
+            <div>
+                <label>Upload Assistant configuration</label>
+                <p class="muted">Define sections, optional subsections, and keys to build <code>data/config.py</code> automatically.</p>
+                <p class="muted">The TMDB API key above is reused automatically as <code>DEFAULT.tmdb_api</code> unless you override it here.</p>
+            </div>
+            <div id="ua-config-entries" class="ua-entries">
+                {{range $idx, $entry := .UploadAssistantEntries}}
+                <div class="ua-entry" data-index="{{$idx}}">
+                    <div class="ua-entry-grid">
+                        <div>
+                            <label>Section</label>
+                            <input type="text" name="ua_entry_{{$idx}}_section" data-name-template="ua_entry___INDEX___section" value="{{$entry.Section}}" placeholder="DEFAULT">
+                        </div>
+                        <div>
+                            <label>Sub-section <span class="muted">(optional)</span></label>
+                            <input type="text" name="ua_entry_{{$idx}}_subsection" data-name-template="ua_entry___INDEX___subsection" value="{{$entry.Subsection}}" placeholder="TRACKERS">
+                        </div>
+                        <div>
+                            <label>Key</label>
+                            <input type="text" name="ua_entry_{{$idx}}_key" data-name-template="ua_entry___INDEX___key" value="{{$entry.Key}}" placeholder="tmdb_api">
+                        </div>
+                        <div>
+                            <label>Type</label>
+                            <select name="ua_entry_{{$idx}}_type" data-name-template="ua_entry___INDEX___type" class="ua-type-select">
+                                {{range $opt := $.UploadAssistantTypes}}
+                                <option value="{{$opt.Value}}" {{if eq $opt.Value $entry.Type}}selected{{end}}>{{$opt.Label}}</option>
+                                {{end}}
+                            </select>
+                        </div>
+                        <div class="ua-value-field">
+                            <label>Value</label>
+                            <input type="text" name="ua_entry_{{$idx}}_value" data-name-template="ua_entry___INDEX___value" class="ua-value-input" value="{{$entry.Value}}" placeholder="Value" {{if eq $entry.Type "list"}}disabled{{end}}>
+                            <textarea name="ua_entry_{{$idx}}_list" data-name-template="ua_entry___INDEX___list" class="ua-list-input{{if ne $entry.Type "list"}} ua-hidden{{end}}" rows="3" placeholder="One entry per line" {{if ne $entry.Type "list"}}disabled{{end}}>{{$entry.ListValue}}</textarea>
+                            <p class="muted ua-list-hint{{if ne $entry.Type "list"}} ua-hidden{{end}}">Lists accept one entry per line. Blank entries are kept.</p>
+                        </div>
+                    </div>
+                    <div class="ua-entry-actions">
+                        <button type="button" class="button-secondary button-small ua-remove-entry">Remove</button>
+                    </div>
+                </div>
+                {{end}}
+            </div>
+            <div class="button-group">
+                <button type="button" class="button-secondary button-small" id="ua-add-entry">Add row</button>
+            </div>
+            <input type="hidden" id="ua-next-index" name="ua_next_index" value="{{.UploadAssistantNextIdx}}">
+            <template id="ua-entry-template">
+                <div class="ua-entry" data-index="__INDEX__">
+                    <div class="ua-entry-grid">
+                        <div>
+                            <label>Section</label>
+                            <input type="text" data-name-template="ua_entry___INDEX___section" placeholder="DEFAULT">
+                        </div>
+                        <div>
+                            <label>Sub-section <span class="muted">(optional)</span></label>
+                            <input type="text" data-name-template="ua_entry___INDEX___subsection" placeholder="TRACKERS">
+                        </div>
+                        <div>
+                            <label>Key</label>
+                            <input type="text" data-name-template="ua_entry___INDEX___key" placeholder="tmdb_api">
+                        </div>
+                        <div>
+                            <label>Type</label>
+                            <select data-name-template="ua_entry___INDEX___type" class="ua-type-select">
+                                {{range $opt := $.UploadAssistantTypes}}
+                                <option value="{{$opt.Value}}" {{if eq $opt.Value "string"}}selected{{end}}>{{$opt.Label}}</option>
+                                {{end}}
+                            </select>
+                        </div>
+                        <div class="ua-value-field">
+                            <label>Value</label>
+                            <input type="text" data-name-template="ua_entry___INDEX___value" class="ua-value-input" placeholder="Value">
+                            <textarea data-name-template="ua_entry___INDEX___list" class="ua-list-input ua-hidden" rows="3" placeholder="One entry per line" disabled></textarea>
+                            <p class="muted ua-list-hint ua-hidden">Lists accept one entry per line. Blank entries are kept.</p>
+                        </div>
+                    </div>
+                    <div class="ua-entry-actions">
+                        <button type="button" class="button-secondary button-small ua-remove-entry">Remove</button>
+                    </div>
+                </div>
+            </template>
         </div>
         <div style="margin-top:24px;">
             <label for="ua_user_args">user_args.json (optional)</label>
@@ -94,6 +172,102 @@
         <div style="margin-top:24px; display:flex; gap:16px;">
             <input type="submit" value="Save &amp; Test">
         </div>
+        <script>
+        document.addEventListener('DOMContentLoaded', function () {
+            const container = document.getElementById('ua-config-entries');
+            const addButton = document.getElementById('ua-add-entry');
+            const nextIndexInput = document.getElementById('ua-next-index');
+            const template = document.getElementById('ua-entry-template');
+            if (!container || !template) {
+                return;
+            }
+
+            let nextIndex = parseInt(nextIndexInput.value || String(container.children.length), 10);
+            if (Number.isNaN(nextIndex)) {
+                nextIndex = container.children.length;
+            }
+            nextIndexInput.value = String(nextIndex);
+
+            const toggleRow = function (row) {
+                const select = row.querySelector('.ua-type-select');
+                const valueInput = row.querySelector('.ua-value-input');
+                const listInput = row.querySelector('.ua-list-input');
+                const listHint = row.querySelector('.ua-list-hint');
+                if (!select || !valueInput || !listInput) {
+                    return;
+                }
+                const type = select.value;
+                if (type === 'list') {
+                    valueInput.classList.add('ua-hidden');
+                    valueInput.disabled = true;
+                    listInput.classList.remove('ua-hidden');
+                    listInput.disabled = false;
+                    if (listHint) {
+                        listHint.classList.remove('ua-hidden');
+                    }
+                } else {
+                    valueInput.classList.remove('ua-hidden');
+                    valueInput.disabled = false;
+                    listInput.classList.add('ua-hidden');
+                    listInput.disabled = true;
+                    if (listHint) {
+                        listHint.classList.add('ua-hidden');
+                    }
+                    if (type === 'none') {
+                        valueInput.value = '';
+                    }
+                }
+            };
+
+            const wireRow = function (row) {
+                const select = row.querySelector('.ua-type-select');
+                if (select) {
+                    select.addEventListener('change', function () {
+                        toggleRow(row);
+                    });
+                }
+                toggleRow(row);
+            };
+
+            Array.prototype.forEach.call(container.querySelectorAll('.ua-entry'), wireRow);
+
+            container.addEventListener('click', function (evt) {
+                const removeBtn = evt.target.closest('.ua-remove-entry');
+                if (removeBtn) {
+                    evt.preventDefault();
+                    const row = removeBtn.closest('.ua-entry');
+                    if (row) {
+                        row.remove();
+                    }
+                }
+            });
+
+            if (addButton) {
+                addButton.addEventListener('click', function (evt) {
+                    evt.preventDefault();
+                    const fragment = template.content.cloneNode(true);
+                    const row = fragment.querySelector('.ua-entry');
+                    if (!row) {
+                        return;
+                    }
+                    const currentIndex = nextIndex;
+                    nextIndex += 1;
+                    nextIndexInput.value = String(nextIndex);
+                    row.setAttribute('data-index', String(currentIndex));
+                    row.querySelectorAll('[data-name-template]').forEach(function (el) {
+                        const templateName = el.getAttribute('data-name-template');
+                        if (!templateName) {
+                            return;
+                        }
+                        const name = templateName.replace(/__INDEX__/g, String(currentIndex));
+                        el.setAttribute('name', name);
+                    });
+                    container.appendChild(row);
+                    wireRow(row);
+                });
+            }
+        });
+        </script>
     </form>
 </div>
 {{end}}

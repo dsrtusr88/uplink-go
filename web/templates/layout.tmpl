@@ -143,6 +143,24 @@
             border-radius: 10px;
             color: var(--text);
         }
+        textarea {
+            width: 100%;
+            padding: 12px 14px;
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 10px;
+            color: var(--text);
+            font-family: inherit;
+            min-height: 120px;
+        }
+        select {
+            width: 100%;
+            padding: 12px 14px;
+            background: rgba(255,255,255,0.04);
+            border: 1px solid rgba(255,255,255,0.08);
+            border-radius: 10px;
+            color: var(--text);
+        }
         input[type="submit"], button {
             background: linear-gradient(135deg, var(--accent), #7c60ff);
             color: var(--text);
@@ -201,6 +219,44 @@
             display: flex;
             gap: 8px;
             flex-wrap: wrap;
+        }
+        .ua-config-builder {
+            margin-top: 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+        .ua-entries {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+        .ua-entry {
+            background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(255,255,255,0.07);
+            border-radius: 14px;
+            padding: 16px;
+        }
+        .ua-entry-grid {
+            display: grid;
+            gap: 14px;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        }
+        .ua-entry-actions {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 12px;
+        }
+        .ua-value-field {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .ua-list-input {
+            min-height: 120px;
+        }
+        .ua-hidden {
+            display: none !important;
         }
         .tracker-badge {
             display: inline-flex;

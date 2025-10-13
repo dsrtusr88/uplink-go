@@ -108,6 +108,21 @@ type queryParam struct {
 	Value string
 }
 
+type uploadAssistantTypeOption struct {
+	Value config.UploadAssistantValueType
+	Label string
+}
+
+type uploadAssistantEntryView struct {
+	Index      int
+	Section    string
+	Subsection string
+	Key        string
+	Type       config.UploadAssistantValueType
+	Value      string
+	ListValue  string
+}
+
 type settingsPageData struct {
 	Title                   string
 	RadarrURL               string
@@ -122,9 +137,125 @@ type settingsPageData struct {
 	UploadAssistantEnabled  bool
 	UploadAssistantPython   string
 	UploadAssistantWorkDir  string
-	UploadAssistantConfig   string
+	UploadAssistantEntries  []uploadAssistantEntryView
+	UploadAssistantTypes    []uploadAssistantTypeOption
+	UploadAssistantNextIdx  int
 	UploadAssistantUserArgs string
 	Flash                   *flash
+}
+
+func makeUploadAssistantEntryViews(entries []config.UploadAssistantEntry) []uploadAssistantEntryView {
+	if len(entries) == 0 {
+		return []uploadAssistantEntryView{{
+			Index: 0,
+			Type:  config.UploadAssistantValueString,
+		}}
+	}
+	views := make([]uploadAssistantEntryView, 0, len(entries))
+	for idx, entry := range entries {
+		listValue := ""
+		if len(entry.Values) > 0 {
+			listValue = strings.Join(entry.Values, "\n")
+		}
+		entryType := entry.Type
+		if !entryType.Valid() {
+			entryType = config.UploadAssistantValueString
+		}
+		views = append(views, uploadAssistantEntryView{
+			Index:      idx,
+			Section:    entry.Section,
+			Subsection: entry.Subsection,
+			Key:        entry.Key,
+			Type:       entryType,
+			Value:      entry.Value,
+			ListValue:  listValue,
+		})
+	}
+	return views
+}
+
+func uploadAssistantTypeOptions() []uploadAssistantTypeOption {
+	types := config.UploadAssistantValueTypes()
+	options := make([]uploadAssistantTypeOption, 0, len(types))
+	for _, t := range types {
+		options = append(options, uploadAssistantTypeOption{Value: t, Label: t.Label()})
+	}
+	return options
+}
+
+func parseUploadAssistantEntries(form url.Values) ([]config.UploadAssistantEntry, error) {
+	const (
+		prefix        = "ua_entry_"
+		sectionSuffix = "_section"
+	)
+	indexes := make([]int, 0)
+	seen := make(map[int]struct{})
+	for key := range form {
+		if !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, sectionSuffix) {
+			continue
+		}
+		trimmed := strings.TrimSuffix(strings.TrimPrefix(key, prefix), sectionSuffix)
+		idx, err := strconv.Atoi(trimmed)
+		if err != nil {
+			continue
+		}
+		if _, ok := seen[idx]; ok {
+			continue
+		}
+		seen[idx] = struct{}{}
+		indexes = append(indexes, idx)
+	}
+	sort.Ints(indexes)
+
+	entries := make([]config.UploadAssistantEntry, 0, len(indexes))
+	for _, idx := range indexes {
+		base := fmt.Sprintf("ua_entry_%d_", idx)
+		section := strings.TrimSpace(form.Get(base + "section"))
+		subsection := strings.TrimSpace(form.Get(base + "subsection"))
+		key := strings.TrimSpace(form.Get(base + "key"))
+		typeRaw := strings.TrimSpace(form.Get(base + "type"))
+		value := strings.TrimSpace(form.Get(base + "value"))
+		listRaw := form.Get(base + "list")
+
+		if section == "" && subsection == "" && key == "" && typeRaw == "" && value == "" && strings.TrimSpace(listRaw) == "" {
+			continue
+		}
+
+		entryType := config.UploadAssistantValueType(typeRaw)
+		if typeRaw == "" {
+			entryType = config.UploadAssistantValueString
+		}
+		if !entryType.Valid() {
+			return nil, fmt.Errorf("unknown Upload Assistant value type %q", typeRaw)
+		}
+
+		entry := config.UploadAssistantEntry{
+			Section:    section,
+			Subsection: subsection,
+			Key:        key,
+			Type:       entryType,
+		}
+
+		switch entryType {
+		case config.UploadAssistantValueList:
+			normalized := strings.ReplaceAll(listRaw, "\r\n", "\n")
+			normalized = strings.ReplaceAll(normalized, "\r", "\n")
+			normalized = strings.TrimRight(normalized, "\n")
+			if normalized == "" {
+				entry.Values = []string{}
+			} else {
+				entry.Values = strings.Split(normalized, "\n")
+			}
+		case config.UploadAssistantValueNone:
+			entry.Value = ""
+		default:
+			entry.Value = value
+		}
+
+		entries = append(entries, entry)
+	}
+
+	return entries, nil
 }
 
 func (s *Server) render(w http.ResponseWriter, p page) error {
@@ -592,6 +723,8 @@ func preservedQueryParams(q url.Values) []queryParam {
 
 func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	cfg := s.configCopy()
+	entryViews := makeUploadAssistantEntryViews(cfg.UploadAssistantEntries)
+	nextIdx := len(entryViews)
 	d := settingsPageData{
 		Title:                   "Settings",
 		RadarrURL:               cfg.RadarrURL,
@@ -606,7 +739,9 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		UploadAssistantEnabled:  cfg.UploadAssistantEnabled,
 		UploadAssistantPython:   cfg.UploadAssistantPython,
 		UploadAssistantWorkDir:  cfg.UploadAssistantWorkDir,
-		UploadAssistantConfig:   cfg.UploadAssistantConfig,
+		UploadAssistantEntries:  entryViews,
+		UploadAssistantTypes:    uploadAssistantTypeOptions(),
+		UploadAssistantNextIdx:  nextIdx,
 		UploadAssistantUserArgs: cfg.UploadAssistantUserArgs,
 	}
 
@@ -644,7 +779,6 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		n = strings.TrimRight(n, "\n")
 		return n
 	}
-	uaConfig := normalizeMultiline(r.FormValue("ua_config_py"))
 	uaUserArgs := normalizeMultiline(r.FormValue("ua_user_args"))
 
 	effectivePython := uaPython
@@ -654,6 +788,71 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	effectiveWorkDir := uaWorkDir
 	if effectiveWorkDir == "" {
 		effectiveWorkDir = config.DefaultUploadAssistantWorkDir
+	}
+
+	uaEntries, entriesErr := parseUploadAssistantEntries(r.PostForm)
+	if entriesErr != nil {
+		entryViews := makeUploadAssistantEntryViews(uaEntries)
+		d := settingsPageData{
+			Title:                   "Settings",
+			RadarrURL:               radarrURL,
+			RadarrKey:               radarrKey,
+			TMDBKey:                 tmdbKey,
+			OMDBKey:                 omdbKey,
+			IMDbKey:                 imdbKey,
+			IncludeMonitored:        includeMonitored,
+			IncludeUnmonitored:      includeUnmonitored,
+			IncludeMissing:          includeMissing,
+			IncludeExisting:         includeExisting,
+			UploadAssistantEnabled:  uaEnabled,
+			UploadAssistantPython:   effectivePython,
+			UploadAssistantWorkDir:  effectiveWorkDir,
+			UploadAssistantEntries:  entryViews,
+			UploadAssistantTypes:    uploadAssistantTypeOptions(),
+			UploadAssistantNextIdx:  len(entryViews),
+			UploadAssistantUserArgs: uaUserArgs,
+			Flash: &flash{
+				Kind:    "error",
+				Message: "Invalid Upload Assistant entry: " + entriesErr.Error(),
+			},
+		}
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
+		if renderErr != nil {
+			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+
+	if _, buildErr := config.BuildUploadAssistantConfig(uaEntries); buildErr != nil {
+		entryViews := makeUploadAssistantEntryViews(uaEntries)
+		d := settingsPageData{
+			Title:                   "Settings",
+			RadarrURL:               radarrURL,
+			RadarrKey:               radarrKey,
+			TMDBKey:                 tmdbKey,
+			OMDBKey:                 omdbKey,
+			IMDbKey:                 imdbKey,
+			IncludeMonitored:        includeMonitored,
+			IncludeUnmonitored:      includeUnmonitored,
+			IncludeMissing:          includeMissing,
+			IncludeExisting:         includeExisting,
+			UploadAssistantEnabled:  uaEnabled,
+			UploadAssistantPython:   effectivePython,
+			UploadAssistantWorkDir:  effectiveWorkDir,
+			UploadAssistantEntries:  entryViews,
+			UploadAssistantTypes:    uploadAssistantTypeOptions(),
+			UploadAssistantNextIdx:  len(entryViews),
+			UploadAssistantUserArgs: uaUserArgs,
+			Flash: &flash{
+				Kind:    "error",
+				Message: "Upload Assistant config is invalid: " + buildErr.Error(),
+			},
+		}
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
+		if renderErr != nil {
+			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		}
+		return
 	}
 
 	saveErr := s.updateConfig(func(cfg *config.Config) {
@@ -669,7 +868,8 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		cfg.UploadAssistantEnabled = uaEnabled
 		cfg.UploadAssistantPython = effectivePython
 		cfg.UploadAssistantWorkDir = effectiveWorkDir
-		cfg.UploadAssistantConfig = uaConfig
+		cfg.UploadAssistantEntries = uaEntries
+		cfg.UploadAssistantConfig = ""
 		cfg.UploadAssistantUserArgs = uaUserArgs
 	})
 	if saveErr != nil {
@@ -687,6 +887,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	entryViews := makeUploadAssistantEntryViews(uaEntries)
 	d := settingsPageData{
 		Title:                   "Settings",
 		RadarrURL:               radarrURL,
@@ -701,7 +902,9 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		UploadAssistantEnabled:  uaEnabled,
 		UploadAssistantPython:   effectivePython,
 		UploadAssistantWorkDir:  effectiveWorkDir,
-		UploadAssistantConfig:   uaConfig,
+		UploadAssistantEntries:  entryViews,
+		UploadAssistantTypes:    uploadAssistantTypeOptions(),
+		UploadAssistantNextIdx:  len(entryViews),
 		UploadAssistantUserArgs: uaUserArgs,
 		Flash: &flash{
 			Kind:    flashType,
