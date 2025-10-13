@@ -109,15 +109,6 @@ func Load() (*Config, error) {
 		UploadAssistantWorkDir: DefaultUploadAssistantWorkDir,
 	}
 
-	normalizeMultiline := func(raw string) string {
-		if raw == "" {
-			return ""
-		}
-		raw = strings.ReplaceAll(raw, "\r\n", "\n")
-		raw = strings.ReplaceAll(raw, "\r", "\n")
-		raw = strings.ReplaceAll(raw, "\\n", "\n")
-		return strings.TrimRight(raw, "\n")
-	}
 	if v := strings.TrimSpace(os.Getenv("UPLOAD_ASSISTANT_ENABLED")); v != "" {
 		if b, ok := parseBool(v); ok {
 			cfg.UploadAssistantEnabled = b
@@ -130,16 +121,16 @@ func Load() (*Config, error) {
 		cfg.UploadAssistantWorkDir = v
 	}
 	if v := os.Getenv("UPLOAD_ASSISTANT_CONFIG_PY"); v != "" {
-		cfg.UploadAssistantConfig = normalizeMultiline(v)
+		cfg.UploadAssistantConfig = normalizeMultilineValue(v)
 	}
 	if v := os.Getenv("UPLOAD_ASSISTANT_USER_ARGS"); v != "" {
-		cfg.UploadAssistantUserArgs = normalizeMultiline(v)
+		cfg.UploadAssistantUserArgs = normalizeMultilineValue(v)
 	}
 	if v := strings.TrimSpace(os.Getenv("MEDIA_ROOT")); v != "" {
 		cfg.MediaRoot = v
 	}
-	if v := strings.TrimSpace(os.Getenv("TMDB_ROOT_CA")); v != "" {
-		cfg.TMDBRootCA = v
+	if v := os.Getenv("TMDB_ROOT_CA"); strings.TrimSpace(v) != "" {
+		cfg.TMDBRootCA = normalizeMultilineValue(v)
 	}
 
 	p, err := path()
@@ -185,8 +176,17 @@ func (c *Config) Save() error {
 	if c.TMDBKey != "" {
 		lines = append(lines, fmt.Sprintf("tmdb_apikey: %s", strings.TrimSpace(c.TMDBKey)))
 	}
-	if strings.TrimSpace(c.TMDBRootCA) != "" {
-		lines = append(lines, fmt.Sprintf("tmdb_root_ca: %s", strings.TrimSpace(c.TMDBRootCA)))
+	if trimmed := strings.TrimSpace(c.TMDBRootCA); trimmed != "" {
+		normalized := strings.ReplaceAll(trimmed, "\r\n", "\n")
+		normalized = strings.ReplaceAll(normalized, "\r", "\n")
+		if strings.Contains(normalized, "\n") {
+			lines = append(lines, "tmdb_root_ca: |")
+			for _, line := range strings.Split(normalized, "\n") {
+				lines = append(lines, "  "+line)
+			}
+		} else {
+			lines = append(lines, fmt.Sprintf("tmdb_root_ca: %s", normalized))
+		}
 	}
 	if c.OMDBKey != "" {
 		lines = append(lines, fmt.Sprintf("omdb_apikey: %s", strings.TrimSpace(c.OMDBKey)))
@@ -271,6 +271,8 @@ func parseConfig(data []byte, cfg *Config) error {
 			} else {
 				cfg.UploadAssistantEntries = entries
 			}
+		case "tmdb_root_ca":
+			cfg.TMDBRootCA = normalizeMultilineValue(joined)
 		}
 		blockKey = ""
 		blockLines = blockLines[:0]
@@ -320,6 +322,8 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.ProwlarrKey = value
 		case "tmdb_apikey":
 			cfg.TMDBKey = value
+		case "tmdb_root_ca":
+			cfg.TMDBRootCA = normalizeMultilineValue(value)
 		case "omdb_apikey":
 			cfg.OMDBKey = value
 		case "imdb_apikey":
@@ -383,4 +387,14 @@ func parseBool(value string) (bool, bool) {
 	default:
 		return false, false
 	}
+}
+
+func normalizeMultilineValue(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	raw = strings.ReplaceAll(raw, "\r\n", "\n")
+	raw = strings.ReplaceAll(raw, "\r", "\n")
+	raw = strings.ReplaceAll(raw, "\\n", "\n")
+	return strings.TrimRight(raw, "\n")
 }
