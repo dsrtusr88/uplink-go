@@ -94,6 +94,7 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 	collection.RadarrAvailable = err == nil
 	movies, hidden := filterRadarrMovies(movies, cfg)
+	mediaInfoScan := s.populateMediaInfos(ctx, movies)
 	filterMessage := ""
 	if hidden > 0 {
 		filterMessage = fmt.Sprintf("%d title(s) hidden by current filters.", hidden)
@@ -141,6 +142,9 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 				identifier = m.TmdbID
 			}
 			row.RadarrLink = fmt.Sprintf("%s/movie/%d", collection.RadarrBaseURL, identifier)
+		}
+		if err := mediaInfoScan.Failures[m.ID]; err != nil {
+			row.Warnings = append(row.Warnings, "MediaInfo scan failed: "+err.Error())
 		}
 
 		if analyzer != nil {
@@ -238,7 +242,7 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 		}
 	}
 	collection.QueueDepth = s.analysis.QueueDepth()
-	collection.TrackerReadiness = buildTrackerReadiness(collection.MetadataConfigured, collection.RadarrAvailable, movies)
+	collection.TrackerReadiness = buildTrackerReadiness(collection.MetadataConfigured, collection.RadarrAvailable, movies, mediaInfoScan)
 
 	if collection.AdultCount == 0 && analyzer != nil && completeCount == len(collection.Rows) {
 		collection.Message = "No adult content detected in your library."
@@ -360,7 +364,7 @@ func evaluateATHCompliance(movie radarr.Movie) trackerStatus {
 	return trackerStatus{Tracker: "ATH", Status: trackerStatusPass}
 }
 
-func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []radarr.Movie) []trackerStatus {
+func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []radarr.Movie, scan mediaInfoScanSummary) []trackerStatus {
 	readiness := make([]trackerStatus, 0, 2)
 
 	metadataStatus := trackerStatus{Tracker: "TMDB metadata", Status: trackerStatusUnknown}
@@ -384,35 +388,64 @@ func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []ra
 	}
 	readiness = append(readiness, metadataStatus)
 
-	mediainfoStatus := trackerStatus{Tracker: "Radarr MediaInfo", Status: trackerStatusUnknown}
-	if !radarrAvailable {
-		mediainfoStatus.Status = trackerStatusFail
-		mediainfoStatus.Reason = "Radarr connection failed."
-	} else if len(movies) == 0 {
-		mediainfoStatus.Reason = "No movies returned from Radarr."
-	} else {
-		withInfo := 0
-		missingInfo := 0
-		for _, movie := range movies {
-			if !movie.HasFile || movie.MovieFile.ID == 0 {
-				continue
-			}
-			if hasSufficientMediaInfo(movie.MovieFile) {
-				withInfo++
-			} else {
-				missingInfo++
-			}
+	mediainfoStatus := trackerStatus{Tracker: "Local MediaInfo", Status: trackerStatusUnknown}
+	totalFiles := 0
+	withInfo := 0
+	missingInfo := 0
+	for _, movie := range movies {
+		if !movie.HasFile || movie.MovieFile.ID == 0 {
+			continue
 		}
-		if withInfo > 0 {
-			mediainfoStatus.Status = trackerStatusPass
-			if missingInfo > 0 {
-				mediainfoStatus.Reason = fmt.Sprintf("%d file(s) missing MediaInfo metadata.", missingInfo)
-			} else {
-				mediainfoStatus.Reason = "MediaInfo metadata available from Radarr."
-			}
+		totalFiles++
+		if hasSufficientMediaInfo(movie.MovieFile) {
+			withInfo++
+		} else {
+			missingInfo++
+		}
+	}
+
+	failureCount := len(scan.Failures)
+
+	switch {
+	case !scan.RunnerAvailable:
+		if totalFiles == 0 {
+			mediainfoStatus.Reason = "No movie files available for scanning."
 		} else {
 			mediainfoStatus.Status = trackerStatusFail
-			mediainfoStatus.Reason = "Enable 'Analyze video files' in Radarr to populate MediaInfo details."
+			mediainfoStatus.Reason = "Configure the MediaInfo binary and library root to enable local scans."
+		}
+	case !radarrAvailable:
+		mediainfoStatus.Status = trackerStatusFail
+		mediainfoStatus.Reason = "Radarr connection failed."
+	case len(movies) == 0:
+		mediainfoStatus.Reason = "No movies returned from Radarr."
+	case totalFiles == 0:
+		mediainfoStatus.Reason = "No movie files available for scanning."
+	case withInfo == 0:
+		mediainfoStatus.Status = trackerStatusFail
+		if failureCount > 0 {
+			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo scan failed for %d file(s).", failureCount)
+		} else {
+			mediainfoStatus.Reason = "MediaInfo metadata missing for all files."
+		}
+	case scan.Successes == 0:
+		mediainfoStatus.Status = trackerStatusFail
+		if failureCount > 0 {
+			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo scan failed for %d file(s).", failureCount)
+		} else {
+			mediainfoStatus.Reason = "MediaInfo scans did not return any metadata."
+		}
+	default:
+		mediainfoStatus.Status = trackerStatusPass
+		switch {
+		case failureCount > 0 && missingInfo > 0:
+			mediainfoStatus.Reason = fmt.Sprintf("%d file(s) missing MediaInfo metadata; %d scan(s) failed.", missingInfo, failureCount)
+		case failureCount > 0:
+			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo scan failed for %d file(s).", failureCount)
+		case missingInfo > 0:
+			mediainfoStatus.Reason = fmt.Sprintf("%d file(s) missing MediaInfo metadata.", missingInfo)
+		default:
+			mediainfoStatus.Reason = "MediaInfo metadata available from local scans."
 		}
 	}
 	readiness = append(readiness, mediainfoStatus)

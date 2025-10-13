@@ -138,6 +138,8 @@ type settingsPageData struct {
 	TMDBKey                 string
 	OMDBKey                 string
 	IMDbKey                 string
+	MediaInfoPath           string
+	MediaRoot               string
 	IncludeMonitored        bool
 	IncludeMissing          bool
 	IncludeExisting         bool
@@ -750,6 +752,8 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		TMDBKey:                 cfg.TMDBKey,
 		OMDBKey:                 cfg.OMDBKey,
 		IMDbKey:                 cfg.IMDbKey,
+		MediaInfoPath:           cfg.MediaInfoPath,
+		MediaRoot:               cfg.MediaRoot,
 		IncludeMonitored:        cfg.IncludeMonitored,
 		IncludeUnmonitored:      cfg.IncludeUnmonitored,
 		IncludeMissing:          cfg.IncludeMissing,
@@ -783,6 +787,8 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	tmdbKey := strings.TrimSpace(r.FormValue("tmdb_apikey"))
 	omdbKey := strings.TrimSpace(r.FormValue("omdb_apikey"))
 	imdbKey := strings.TrimSpace(r.FormValue("imdb_apikey"))
+	mediaInfoPath := strings.TrimSpace(r.FormValue("mediainfo_path"))
+	mediaRoot := strings.TrimSpace(r.FormValue("media_root"))
 	includeMonitored := r.FormValue("include_monitored") != ""
 	includeUnmonitored := r.FormValue("include_unmonitored") != ""
 	includeMissing := r.FormValue("include_missing") != ""
@@ -819,6 +825,8 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			TMDBKey:                 tmdbKey,
 			OMDBKey:                 omdbKey,
 			IMDbKey:                 imdbKey,
+			MediaInfoPath:           mediaInfoPath,
+			MediaRoot:               mediaRoot,
 			IncludeMonitored:        includeMonitored,
 			IncludeUnmonitored:      includeUnmonitored,
 			IncludeMissing:          includeMissing,
@@ -852,6 +860,8 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			TMDBKey:                 tmdbKey,
 			OMDBKey:                 omdbKey,
 			IMDbKey:                 imdbKey,
+			MediaInfoPath:           mediaInfoPath,
+			MediaRoot:               mediaRoot,
 			IncludeMonitored:        includeMonitored,
 			IncludeUnmonitored:      includeUnmonitored,
 			IncludeMissing:          includeMissing,
@@ -882,6 +892,8 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		cfg.TMDBKey = tmdbKey
 		cfg.OMDBKey = omdbKey
 		cfg.IMDbKey = imdbKey
+		cfg.MediaInfoPath = mediaInfoPath
+		cfg.MediaRoot = strings.TrimSpace(mediaRoot)
 		cfg.IncludeMonitored = includeMonitored
 		cfg.IncludeUnmonitored = includeUnmonitored
 		cfg.IncludeMissing = includeMissing
@@ -909,20 +921,23 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	entryViews := makeUploadAssistantEntryViews(uaEntries)
+	updated := s.configCopy()
 	d := settingsPageData{
 		Title:                   "Settings",
-		RadarrURL:               radarrURL,
-		RadarrKey:               radarrKey,
-		TMDBKey:                 tmdbKey,
-		OMDBKey:                 omdbKey,
-		IMDbKey:                 imdbKey,
-		IncludeMonitored:        includeMonitored,
-		IncludeUnmonitored:      includeUnmonitored,
-		IncludeMissing:          includeMissing,
-		IncludeExisting:         includeExisting,
-		UploadAssistantEnabled:  uaEnabled,
-		UploadAssistantPython:   effectivePython,
-		UploadAssistantWorkDir:  effectiveWorkDir,
+		RadarrURL:               updated.RadarrURL,
+		RadarrKey:               updated.RadarrKey,
+		TMDBKey:                 updated.TMDBKey,
+		OMDBKey:                 updated.OMDBKey,
+		IMDbKey:                 updated.IMDbKey,
+		MediaInfoPath:           updated.MediaInfoPath,
+		MediaRoot:               updated.MediaRoot,
+		IncludeMonitored:        updated.IncludeMonitored,
+		IncludeUnmonitored:      updated.IncludeUnmonitored,
+		IncludeMissing:          updated.IncludeMissing,
+		IncludeExisting:         updated.IncludeExisting,
+		UploadAssistantEnabled:  updated.UploadAssistantEnabled,
+		UploadAssistantPython:   updated.UploadAssistantPython,
+		UploadAssistantWorkDir:  updated.UploadAssistantWorkDir,
 		UploadAssistantEntries:  entryViews,
 		UploadAssistantTypes:    uploadAssistantTypeOptions(),
 		UploadAssistantNextIdx:  len(entryViews),

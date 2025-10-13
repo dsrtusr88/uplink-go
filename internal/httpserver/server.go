@@ -13,6 +13,7 @@ import (
 	"github.com/dsrtusr88/uplink-go/internal/analyze"
 	"github.com/dsrtusr88/uplink-go/internal/config"
 	"github.com/dsrtusr88/uplink-go/internal/imdb"
+	"github.com/dsrtusr88/uplink-go/internal/mediainfo"
 	"github.com/dsrtusr88/uplink-go/internal/omdb"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/dsrtusr88/uplink-go/internal/tmdb"
@@ -39,6 +40,7 @@ type Server struct {
 	cfg  *config.Config
 	rad  *radarr.Client
 	meta *analyze.Service
+	mi   *mediainfo.Runner
 
 	syncCtx    context.Context
 	syncCancel context.CancelFunc
@@ -51,6 +53,9 @@ type Server struct {
 	moviesCacheFetched time.Time
 	moviesLastAttempt  time.Time
 	moviesCacheErr     error
+
+	mediaInfoCacheMu sync.Mutex
+	mediaInfoCache   map[string]mediaInfoCacheEntry
 
 	radarrStatusMu     sync.Mutex
 	radarrStatusCached time.Time
@@ -73,12 +78,13 @@ func New() (*Server, error) {
 	syncCtx, cancel := context.WithCancel(context.Background())
 
 	srv := &Server{
-		router:     http.NewServeMux(),
-		templates:  templates,
-		cfg:        cfg,
-		analysis:   newAnalysisCoordinator(256, *cfg),
-		syncCtx:    syncCtx,
-		syncCancel: cancel,
+		router:         http.NewServeMux(),
+		templates:      templates,
+		cfg:            cfg,
+		analysis:       newAnalysisCoordinator(256, *cfg),
+		syncCtx:        syncCtx,
+		syncCancel:     cancel,
+		mediaInfoCache: make(map[string]mediaInfoCacheEntry),
 	}
 	if dir := templates.Source(); dir != "" {
 		log.Printf("httpserver: using templates from %s", dir)
@@ -236,12 +242,17 @@ func (s *Server) updateConfig(update func(cfg *config.Config)) error {
 func (s *Server) rebuildIntegrationsLocked() {
 	s.rad = nil
 	s.meta = nil
+	s.mi = nil
 
 	s.radarrStatusMu.Lock()
 	s.radarrStatusCached = time.Time{}
 	s.radarrStatusOK = false
 	s.radarrStatusMsg = ""
 	s.radarrStatusMu.Unlock()
+
+	s.mediaInfoCacheMu.Lock()
+	s.mediaInfoCache = make(map[string]mediaInfoCacheEntry)
+	s.mediaInfoCacheMu.Unlock()
 
 	if s.cfg == nil {
 		return
@@ -274,6 +285,13 @@ func (s *Server) rebuildIntegrationsLocked() {
 	s.meta = analyze.NewService(tmdbClient, omdbClient, imdbClient)
 	if s.analysis != nil && s.cfg != nil {
 		s.analysis.UpdateConfig(*s.cfg)
+	}
+
+	runner, err := mediainfo.NewRunner(s.cfg.MediaInfoPath)
+	if err != nil {
+		log.Printf("mediainfo: %v", err)
+	} else {
+		s.mi = runner
 	}
 }
 

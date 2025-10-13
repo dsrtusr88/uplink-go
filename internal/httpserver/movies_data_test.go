@@ -67,6 +67,91 @@ func TestEvaluateATHComplianceRequiresEnglishAudio(t *testing.T) {
 	}
 }
 
+func TestBuildTrackerReadinessLocalMediaInfoRequiresRunner(t *testing.T) {
+	movies := []radarr.Movie{{
+		TmdbID:  1,
+		HasFile: true,
+		MovieFile: radarr.MovieFile{
+			ID:        1,
+			MediaInfo: radarr.MediaInfo{Height: 1080},
+		},
+	}}
+
+	scan := mediaInfoScanSummary{RunnerAvailable: false}
+	readiness := buildTrackerReadiness(true, true, movies, scan)
+	if len(readiness) != 2 {
+		t.Fatalf("expected two readiness entries, got %d", len(readiness))
+	}
+	local := readiness[1]
+	if local.Tracker != "Local MediaInfo" {
+		t.Fatalf("unexpected tracker label: %q", local.Tracker)
+	}
+	if local.Status != trackerStatusFail {
+		t.Fatalf("expected fail status, got %q", local.Status)
+	}
+	expected := "Configure the MediaInfo binary and library root to enable local scans."
+	if local.Reason != expected {
+		t.Fatalf("unexpected reason: %q", local.Reason)
+	}
+}
+
+func TestBuildTrackerReadinessLocalMediaInfoSuccess(t *testing.T) {
+	movies := []radarr.Movie{{
+		TmdbID:  1,
+		HasFile: true,
+		MovieFile: radarr.MovieFile{
+			ID:        1,
+			MediaInfo: radarr.MediaInfo{Height: 1080, AudioLanguages: "English"},
+		},
+	}}
+
+	scan := mediaInfoScanSummary{RunnerAvailable: true, Attempted: true, Successes: 1}
+	readiness := buildTrackerReadiness(true, true, movies, scan)
+	if len(readiness) != 2 {
+		t.Fatalf("expected two readiness entries, got %d", len(readiness))
+	}
+	local := readiness[1]
+	if local.Status != trackerStatusPass {
+		t.Fatalf("expected pass status, got %q", local.Status)
+	}
+	expected := "MediaInfo metadata available from local scans."
+	if local.Reason != expected {
+		t.Fatalf("unexpected reason: %q", local.Reason)
+	}
+}
+
+func TestBuildTrackerReadinessLocalMediaInfoFailures(t *testing.T) {
+	movies := []radarr.Movie{{
+		TmdbID:    1,
+		HasFile:   true,
+		MovieFile: radarr.MovieFile{ID: 1},
+	}}
+
+	scan := mediaInfoScanSummary{
+		RunnerAvailable: true,
+		Attempted:       true,
+		Failures: map[int]error{
+			0: assertError("scan failed"),
+		},
+	}
+	readiness := buildTrackerReadiness(true, true, movies, scan)
+	if len(readiness) != 2 {
+		t.Fatalf("expected two readiness entries, got %d", len(readiness))
+	}
+	local := readiness[1]
+	if local.Status != trackerStatusFail {
+		t.Fatalf("expected fail status, got %q", local.Status)
+	}
+	expected := "MediaInfo scan failed for 1 file(s)."
+	if local.Reason != expected {
+		t.Fatalf("unexpected reason: %q", local.Reason)
+	}
+}
+
+type assertError string
+
+func (e assertError) Error() string { return string(e) }
+
 func baseCompliantMovie() radarr.Movie {
 	return radarr.Movie{
 		HasFile: true,

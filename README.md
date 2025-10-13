@@ -21,6 +21,7 @@ services:
       - "8055:8055"
     volumes:
       - ./config:/config
+      - /path/to/media:/media
     restart: unless-stopped
 YML
 
@@ -30,6 +31,11 @@ docker compose up -d
 Open [http://localhost:8055](http://localhost:8055) and supply your Radarr URL
 and API key in **Settings**. The app immediately confirms the connection so you
 know the credentials are correct.
+
+Set the MediaInfo binary (leave blank to resolve `mediainfo` from
+`PATH`) and ensure the `/media` mount mirrors the volume Radarr sees. Uplink
+uses that path to run MediaInfo against each file locally so tracker readiness
+is accurate even when Radarr's metadata is stale.
 
 ### Local development build
 
