@@ -21,6 +21,8 @@ type Config struct {
 	TMDBKey                 string `yaml:"tmdb_apikey"`
 	OMDBKey                 string `yaml:"omdb_apikey"`
 	IMDbKey                 string `yaml:"imdb_apikey"`
+	MediaInfoPath           string `yaml:"mediainfo_path"`
+	MediaRoot               string `yaml:"media_root"`
 	IncludeMonitored        bool   `yaml:"include_monitored"`
 	IncludeUnmonitored      bool   `yaml:"include_unmonitored"`
 	IncludeMissing          bool   `yaml:"include_missing"`
@@ -59,6 +61,8 @@ func Load() (*Config, error) {
 		TMDBKey:                os.Getenv("TMDB_APIKEY"),
 		OMDBKey:                os.Getenv("OMDB_APIKEY"),
 		IMDbKey:                os.Getenv("IMDB_APIKEY"),
+		MediaInfoPath:          os.Getenv("MEDIAINFO_PATH"),
+		MediaRoot:              "/media",
 		IncludeMonitored:       true,
 		IncludeUnmonitored:     true,
 		IncludeMissing:         true,
@@ -93,6 +97,9 @@ func Load() (*Config, error) {
 	if v := os.Getenv("UPLOAD_ASSISTANT_USER_ARGS"); v != "" {
 		cfg.UploadAssistantUserArgs = normalizeMultiline(v)
 	}
+	if v := strings.TrimSpace(os.Getenv("MEDIA_ROOT")); v != "" {
+		cfg.MediaRoot = v
+	}
 
 	p, err := path()
 	if err != nil {
@@ -112,6 +119,10 @@ func Load() (*Config, error) {
 		if err := parseConfig(b, cfg); err != nil {
 			return nil, err
 		}
+	}
+	cfg.MediaInfoPath = strings.TrimSpace(cfg.MediaInfoPath)
+	if strings.TrimSpace(cfg.MediaRoot) == "" {
+		cfg.MediaRoot = "/media"
 	}
 	return cfg, nil
 }
@@ -136,6 +147,12 @@ func (c *Config) Save() error {
 	}
 	if c.IMDbKey != "" {
 		lines = append(lines, fmt.Sprintf("imdb_apikey: %s", strings.TrimSpace(c.IMDbKey)))
+	}
+	if strings.TrimSpace(c.MediaInfoPath) != "" {
+		lines = append(lines, fmt.Sprintf("mediainfo_path: %s", strings.TrimSpace(c.MediaInfoPath)))
+	}
+	if strings.TrimSpace(c.MediaRoot) != "" {
+		lines = append(lines, fmt.Sprintf("media_root: %s", strings.TrimSpace(c.MediaRoot)))
 	}
 	lines = append(lines,
 		fmt.Sprintf("include_monitored: %t", c.IncludeMonitored),
@@ -257,6 +274,12 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.OMDBKey = value
 		case "imdb_apikey":
 			cfg.IMDbKey = value
+		case "mediainfo_path":
+			cfg.MediaInfoPath = value
+		case "media_root":
+			if value != "" {
+				cfg.MediaRoot = value
+			}
 		case "include_monitored":
 			if v, ok := parseBool(value); ok {
 				cfg.IncludeMonitored = v

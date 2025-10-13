@@ -1,0 +1,262 @@
+package httpserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/dsrtusr88/uplink-go/internal/mediainfo"
+	"github.com/dsrtusr88/uplink-go/internal/radarr"
+)
+
+const mediaInfoErrorCacheTTL = 5 * time.Minute
+
+type mediaInfoCacheEntry struct {
+	info    radarr.MediaInfo
+	err     error
+	fetched time.Time
+}
+
+func (s *Server) mediaInfoRunner() *mediainfo.Runner {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.mi
+}
+
+func (s *Server) mediaRoot() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.cfg.MediaRoot)
+}
+
+func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) map[int]error {
+	runner := s.mediaInfoRunner()
+	if runner == nil || len(movies) == 0 {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	failures := make(map[int]error)
+	for i := range movies {
+		movie := &movies[i]
+		if !movie.HasFile || movie.MovieFile.ID == 0 {
+			continue
+		}
+		info, err := s.lookupMediaInfo(ctx, movie.MovieFile)
+		if err != nil {
+			failures[movie.ID] = err
+			continue
+		}
+		movie.MovieFile.MediaInfo = mergeMediaInfo(info, movie.MovieFile.MediaInfo)
+	}
+	if len(failures) == 0 {
+		return nil
+	}
+	return failures
+}
+
+func (s *Server) lookupMediaInfo(ctx context.Context, file radarr.MovieFile) (radarr.MediaInfo, error) {
+	runner := s.mediaInfoRunner()
+	if runner == nil {
+		return radarr.MediaInfo{}, errors.New("mediainfo runner unavailable")
+	}
+	path, err := s.resolveMediaPath(file)
+	if err != nil {
+		return radarr.MediaInfo{}, err
+	}
+	key := mediaInfoCacheKey(file, path)
+	if info, cachedErr, ok := s.cachedMediaInfo(key); ok {
+		if cachedErr != nil {
+			return radarr.MediaInfo{}, cachedErr
+		}
+		return info, nil
+	}
+	info, runErr := runner.Inspect(ctx, path)
+	s.storeMediaInfoCache(key, info, runErr)
+	return info, runErr
+}
+
+func (s *Server) cachedMediaInfo(key string) (radarr.MediaInfo, error, bool) {
+	s.mediaInfoCacheMu.Lock()
+	defer s.mediaInfoCacheMu.Unlock()
+	if s.mediaInfoCache == nil {
+		return radarr.MediaInfo{}, nil, false
+	}
+	entry, ok := s.mediaInfoCache[key]
+	if !ok {
+		return radarr.MediaInfo{}, nil, false
+	}
+	if entry.err != nil {
+		if time.Since(entry.fetched) > mediaInfoErrorCacheTTL {
+			delete(s.mediaInfoCache, key)
+			return radarr.MediaInfo{}, nil, false
+		}
+		return radarr.MediaInfo{}, entry.err, true
+	}
+	return entry.info, nil, true
+}
+
+func (s *Server) storeMediaInfoCache(key string, info radarr.MediaInfo, err error) {
+	s.mediaInfoCacheMu.Lock()
+	if s.mediaInfoCache == nil {
+		s.mediaInfoCache = make(map[string]mediaInfoCacheEntry)
+	}
+	s.mediaInfoCache[key] = mediaInfoCacheEntry{info: info, err: err, fetched: time.Now()}
+	s.mediaInfoCacheMu.Unlock()
+}
+
+func (s *Server) resolveMediaPath(file radarr.MovieFile) (string, error) {
+	candidates := s.mediaPathCandidates(file)
+	if len(candidates) == 0 {
+		return "", errors.New("no media path candidates")
+	}
+	var problems []string
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		fi, err := os.Stat(candidate)
+		if err == nil {
+			if fi.IsDir() {
+				problems = append(problems, fmt.Sprintf("%s: is a directory", candidate))
+				continue
+			}
+			return candidate, nil
+		}
+		if errors.Is(err, os.ErrNotExist) {
+			problems = append(problems, fmt.Sprintf("%s: not found", candidate))
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("%s: %v", candidate, err))
+	}
+	if len(problems) == 0 {
+		return "", errors.New("media file not accessible")
+	}
+	return "", fmt.Errorf("media file not accessible: %s", strings.Join(problems, "; "))
+}
+
+func (s *Server) mediaPathCandidates(file radarr.MovieFile) []string {
+	var candidates []string
+	if rel := strings.TrimSpace(file.RelativePath); rel != "" {
+		if root := s.mediaRoot(); root != "" {
+			cleaned := normalizeRelativePath(rel)
+			if cleaned != "" {
+				candidates = append(candidates, filepath.Join(root, cleaned))
+			}
+		}
+	}
+	if abs := normalizeAbsolutePath(file.Path); abs != "" {
+		candidates = append(candidates, abs)
+	}
+	return candidates
+}
+
+func normalizeRelativePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = strings.ReplaceAll(p, "\\", string(os.PathSeparator))
+	p = strings.ReplaceAll(p, "/", string(os.PathSeparator))
+	p = filepath.Clean(p)
+	p = strings.TrimLeft(p, string(os.PathSeparator))
+	return p
+}
+
+func normalizeAbsolutePath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = strings.ReplaceAll(p, "\\", string(os.PathSeparator))
+	return filepath.Clean(p)
+}
+
+func mediaInfoCacheKey(file radarr.MovieFile, path string) string {
+	parts := []string{}
+	if file.ID > 0 {
+		parts = append(parts, strconv.Itoa(file.ID))
+	}
+	if file.Size > 0 {
+		parts = append(parts, strconv.FormatInt(file.Size, 10))
+	}
+	if rel := strings.TrimSpace(file.RelativePath); rel != "" {
+		parts = append(parts, rel)
+	}
+	if path != "" {
+		parts = append(parts, path)
+	}
+	return strings.Join(parts, "|")
+}
+
+func mergeMediaInfo(primary, fallback radarr.MediaInfo) radarr.MediaInfo {
+	merged := fallback
+	if primary.Container != "" {
+		merged.Container = primary.Container
+	}
+	if primary.VideoCodec != "" {
+		merged.VideoCodec = primary.VideoCodec
+	}
+	if primary.VideoDynamicRange != "" {
+		merged.VideoDynamicRange = primary.VideoDynamicRange
+	}
+	if primary.VideoDynamicRangeType != "" {
+		merged.VideoDynamicRangeType = primary.VideoDynamicRangeType
+	}
+	if primary.VideoBitDepth > 0 {
+		merged.VideoBitDepth = primary.VideoBitDepth
+	}
+	if primary.VideoBitrate > 0 {
+		merged.VideoBitrate = primary.VideoBitrate
+	}
+	if primary.VideoFps > 0 {
+		merged.VideoFps = primary.VideoFps
+	}
+	if primary.Width > 0 {
+		merged.Width = primary.Width
+	}
+	if primary.Height > 0 {
+		merged.Height = primary.Height
+	}
+	if primary.Resolution != "" {
+		merged.Resolution = primary.Resolution
+	}
+	if primary.RunTime != "" {
+		merged.RunTime = primary.RunTime
+	}
+	if primary.ScanType != "" {
+		merged.ScanType = primary.ScanType
+	}
+	if primary.AudioFormat != "" {
+		merged.AudioFormat = primary.AudioFormat
+	}
+	if primary.AudioCodec != "" {
+		merged.AudioCodec = primary.AudioCodec
+	}
+	if primary.AudioBitrate > 0 {
+		merged.AudioBitrate = primary.AudioBitrate
+	}
+	if primary.AudioChannels > 0 {
+		merged.AudioChannels = primary.AudioChannels
+	}
+	if primary.AudioStreamCount > 0 {
+		merged.AudioStreamCount = primary.AudioStreamCount
+	}
+	if strings.TrimSpace(primary.AudioLanguages) != "" {
+		merged.AudioLanguages = primary.AudioLanguages
+	}
+	if strings.TrimSpace(primary.Subtitles) != "" {
+		merged.Subtitles = primary.Subtitles
+	}
+	return merged
+}

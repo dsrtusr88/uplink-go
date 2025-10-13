@@ -94,6 +94,7 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 	collection.RadarrAvailable = err == nil
 	movies, hidden := filterRadarrMovies(movies, cfg)
+	mediaInfoErrs := s.populateMediaInfos(ctx, movies)
 	filterMessage := ""
 	if hidden > 0 {
 		filterMessage = fmt.Sprintf("%d title(s) hidden by current filters.", hidden)
@@ -141,6 +142,11 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 				identifier = m.TmdbID
 			}
 			row.RadarrLink = fmt.Sprintf("%s/movie/%d", collection.RadarrBaseURL, identifier)
+		}
+		if mediaInfoErrs != nil {
+			if err := mediaInfoErrs[m.ID]; err != nil {
+				row.Warnings = append(row.Warnings, "MediaInfo scan failed: "+err.Error())
+			}
 		}
 
 		if analyzer != nil {
