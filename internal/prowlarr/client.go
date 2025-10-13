@@ -126,10 +126,10 @@ func (b *Boolish) UnmarshalJSON(data []byte) error {
 	}
 
 	switch strings.ToLower(strings.TrimSpace(str)) {
-	case "", "false", "0", "no", "off":
+	case "", "false", "0", "no", "off", "visible", "show", "never":
 		*b = Boolish(false)
 		return nil
-	case "true", "1", "yes", "on":
+	case "true", "1", "yes", "on", "hidden", "hide", "always":
 		*b = Boolish(true)
 		return nil
 	default:

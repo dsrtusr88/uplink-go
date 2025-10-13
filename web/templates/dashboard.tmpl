@@ -12,6 +12,15 @@
             <p>{{.RadarrMessage}}</p>
         </div>
         <div class="status-card">
+            <h3>Prowlarr</h3>
+            {{if .ProwlarrConnected}}
+            <span class="badge success">Connected</span>
+            {{else}}
+            <span class="badge error">Disconnected</span>
+            {{end}}
+            <p>{{.ProwlarrMessage}}</p>
+        </div>
+        <div class="status-card">
             <h3>Metadata Services</h3>
             {{if .MetadataConfigured}}
             <span class="badge success">Ready</span>
