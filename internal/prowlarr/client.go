@@ -97,9 +97,48 @@ type IndexerField struct {
 	Type        string      `json:"type"`
 	Value       interface{} `json:"value"`
 	Advanced    bool        `json:"advanced"`
-	Hidden      bool        `json:"hidden"`
+	Hidden      Boolish     `json:"hidden"`
 	HelpText    string      `json:"helpText"`
 	Placeholder string      `json:"placeholder"`
+}
+
+type Boolish bool
+
+func (b *Boolish) UnmarshalJSON(data []byte) error {
+	if b == nil {
+		return errors.New("prowlarr: boolish is nil")
+	}
+
+	var boolVal bool
+	if err := json.Unmarshal(data, &boolVal); err == nil {
+		*b = Boolish(boolVal)
+		return nil
+	}
+
+	if string(data) == "null" {
+		*b = Boolish(false)
+		return nil
+	}
+
+	var str string
+	if err := json.Unmarshal(data, &str); err != nil {
+		return fmt.Errorf("prowlarr: parse boolish: %w", err)
+	}
+
+	switch strings.ToLower(strings.TrimSpace(str)) {
+	case "", "false", "0", "no", "off":
+		*b = Boolish(false)
+		return nil
+	case "true", "1", "yes", "on":
+		*b = Boolish(true)
+		return nil
+	default:
+		return fmt.Errorf("prowlarr: parse boolish: unexpected value %q", str)
+	}
+}
+
+func (b Boolish) Bool() bool {
+	return bool(b)
 }
 
 func (f IndexerField) StringValue() string {
