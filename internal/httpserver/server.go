@@ -1,43 +1,43 @@
 package httpserver
 
 import (
-        "context"
-        "fmt"
-        "log"
-        "net/http"
-        "os"
-        "strings"
-        "sync"
-        "time"
+	"context"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
 
-        "github.com/dsrtusr88/uplink-go/internal/analyze"
-        "github.com/dsrtusr88/uplink-go/internal/config"
-        "github.com/dsrtusr88/uplink-go/internal/imdb"
-        "github.com/dsrtusr88/uplink-go/internal/mediainfo"
-        "github.com/dsrtusr88/uplink-go/internal/omdb"
-        "github.com/dsrtusr88/uplink-go/internal/radarr"
-        "github.com/dsrtusr88/uplink-go/internal/tmdb"
-        "github.com/dsrtusr88/uplink-go/internal/uploadassistant"
+	"github.com/dsrtusr88/uplink-go/internal/analyze"
+	"github.com/dsrtusr88/uplink-go/internal/config"
+	"github.com/dsrtusr88/uplink-go/internal/imdb"
+	"github.com/dsrtusr88/uplink-go/internal/mediainfo"
+	"github.com/dsrtusr88/uplink-go/internal/omdb"
+	"github.com/dsrtusr88/uplink-go/internal/radarr"
+	"github.com/dsrtusr88/uplink-go/internal/tmdb"
+	"github.com/dsrtusr88/uplink-go/internal/uploadassistant"
 )
 
 const (
-        // DefaultPort exposes the canonical port the UI binds to when PORT is unset.
-        DefaultPort = "8055"
+	// DefaultPort exposes the canonical port the UI binds to when PORT is unset.
+	DefaultPort = "8055"
 
-        templateDirEnv  = "TEMPLATE_DIR"
-        templatePattern = "*.tmpl"
+	templateDirEnv  = "TEMPLATE_DIR"
+	templatePattern = "*.tmpl"
 
-        radarrStatusCacheTTL = 30 * time.Second
+	radarrStatusCacheTTL = 30 * time.Second
 
-        uploadAssistantScanTTL = 2 * time.Hour
+	uploadAssistantScanTTL = 2 * time.Hour
 )
 
 // Server orchestrates routing, templates, configuration and downstream clients.
 type Server struct {
-        router    *http.ServeMux
-        wrapped   http.Handler
-        templates *templateStore
-        analysis  *analysisCoordinator
+	router    *http.ServeMux
+	wrapped   http.Handler
+	templates *templateStore
+	analysis  *analysisCoordinator
 
 	mu   sync.RWMutex
 	cfg  *config.Config
@@ -57,16 +57,21 @@ type Server struct {
 	moviesLastAttempt  time.Time
 	moviesCacheErr     error
 
-        mediaInfoCacheMu sync.Mutex
-        mediaInfoCache   map[string]mediaInfoCacheEntry
+	moviesCollectionMu      sync.Mutex
+	moviesCollectionCache   moviesCollection
+	moviesCollectionErr     error
+	moviesCollectionFetched time.Time
 
-        radarrStatusMu     sync.Mutex
-        radarrStatusCached time.Time
-        radarrStatusOK     bool
-        radarrStatusMsg    string
+	mediaInfoCacheMu sync.Mutex
+	mediaInfoCache   map[string]mediaInfoCacheEntry
 
-        uaRunner  *uploadassistant.Runner
-        uaScanner *uploadassistant.Scanner
+	radarrStatusMu     sync.Mutex
+	radarrStatusCached time.Time
+	radarrStatusOK     bool
+	radarrStatusMsg    string
+
+	uaRunner  *uploadassistant.Runner
+	uaScanner *uploadassistant.Scanner
 }
 
 // New constructs the HTTP server, loading configuration, templates, and routes.
@@ -83,17 +88,17 @@ func New() (*Server, error) {
 
 	syncCtx, cancel := context.WithCancel(context.Background())
 
-        srv := &Server{
-                router:         http.NewServeMux(),
-                templates:      templates,
-                cfg:            cfg,
-                analysis:       newAnalysisCoordinator(256, *cfg),
-                syncCtx:        syncCtx,
-                syncCancel:     cancel,
-                mediaInfoCache: make(map[string]mediaInfoCacheEntry),
-                uaRunner:       uploadassistant.NewRunner(),
-                uaScanner:      uploadassistant.NewScanner(nil, uploadassistant.WithTTL(uploadAssistantScanTTL)),
-        }
+	srv := &Server{
+		router:         http.NewServeMux(),
+		templates:      templates,
+		cfg:            cfg,
+		analysis:       newAnalysisCoordinator(256, *cfg),
+		syncCtx:        syncCtx,
+		syncCancel:     cancel,
+		mediaInfoCache: make(map[string]mediaInfoCacheEntry),
+		uaRunner:       uploadassistant.NewRunner(),
+		uaScanner:      uploadassistant.NewScanner(nil, uploadassistant.WithTTL(uploadAssistantScanTTL)),
+	}
 	if dir := templates.Source(); dir != "" {
 		log.Printf("httpserver: using templates from %s", dir)
 	}
@@ -151,30 +156,30 @@ func (s *Server) registerRoutes() {
 		s.router = http.NewServeMux()
 	}
 
-        s.router.Handle("/", methodHandler(http.MethodGet, s.handleDashboard))
-        s.router.Handle("/work-status", methodHandler(http.MethodGet, s.handleWorkStatus))
-        s.router.Handle("/movies", methodHandler(http.MethodGet, s.handleMovies))
-        s.router.Handle("/ua-ready", methodHandler(http.MethodGet, s.handleUploadAssistantReady))
-        s.router.Handle("/api/movies/status", methodHandler(http.MethodGet, s.handleMoviesStatus))
-        s.router.Handle("/api/movies/stream", methodHandler(http.MethodGet, s.handleMoviesStream))
-        s.router.Handle("/api/movies/sync", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-                switch r.Method {
-                case http.MethodPost:
+	s.router.Handle("/", methodHandler(http.MethodGet, s.handleDashboard))
+	s.router.Handle("/work-status", methodHandler(http.MethodGet, s.handleWorkStatus))
+	s.router.Handle("/movies", methodHandler(http.MethodGet, s.handleMovies))
+	s.router.Handle("/ua-ready", methodHandler(http.MethodGet, s.handleUploadAssistantReady))
+	s.router.Handle("/api/movies/status", methodHandler(http.MethodGet, s.handleMoviesStatus))
+	s.router.Handle("/api/movies/stream", methodHandler(http.MethodGet, s.handleMoviesStream))
+	s.router.Handle("/api/movies/sync", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
 			s.handleMoviesSyncTrigger(w, r)
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		}
-        }))
-        s.router.Handle("/api/movies/sync/pause", methodHandler(http.MethodPost, s.handleMoviesSyncPause))
-        s.router.Handle("/api/movies/sync/resume", methodHandler(http.MethodPost, s.handleMoviesSyncResume))
-        s.router.Handle("/api/movies/analyze", methodHandler(http.MethodPost, s.handleMovieAnalyze))
-        s.router.Handle("/api/upload-assistant/ready/scan", methodHandler(http.MethodPost, s.handleUploadAssistantReadyScan))
-        s.router.Handle("/api/upload-assistant/jobs", methodHandler(http.MethodPost, s.handleUploadAssistantJobStart))
-        s.router.Handle("/api/upload-assistant/jobs/", http.HandlerFunc(s.handleUploadAssistantJobRoutes))
-        s.router.Handle("/healthz", methodHandler(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
-                w.WriteHeader(http.StatusOK)
-                _, _ = w.Write([]byte("ok"))
-        }))
+	}))
+	s.router.Handle("/api/movies/sync/pause", methodHandler(http.MethodPost, s.handleMoviesSyncPause))
+	s.router.Handle("/api/movies/sync/resume", methodHandler(http.MethodPost, s.handleMoviesSyncResume))
+	s.router.Handle("/api/movies/analyze", methodHandler(http.MethodPost, s.handleMovieAnalyze))
+	s.router.Handle("/api/upload-assistant/ready/scan", methodHandler(http.MethodPost, s.handleUploadAssistantReadyScan))
+	s.router.Handle("/api/upload-assistant/jobs", methodHandler(http.MethodPost, s.handleUploadAssistantJobStart))
+	s.router.Handle("/api/upload-assistant/jobs/", http.HandlerFunc(s.handleUploadAssistantJobRoutes))
+	s.router.Handle("/healthz", methodHandler(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
 	s.router.Handle("/settings", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
@@ -299,31 +304,31 @@ func (s *Server) rebuildIntegrationsLocked() {
 		s.analysis.UpdateConfig(*s.cfg)
 	}
 
-        runner, err := mediainfo.NewRunner(s.cfg.MediaInfoPath)
-        if err != nil {
-                log.Printf("mediainfo: %v", err)
-        } else {
-                s.mi = runner
-        }
+	runner, err := mediainfo.NewRunner(s.cfg.MediaInfoPath)
+	if err != nil {
+		log.Printf("mediainfo: %v", err)
+	} else {
+		s.mi = runner
+	}
 
-        settings, err := uploadassistant.FromConfig(*s.cfg)
-        if err != nil {
-                log.Printf("uploadassistant: %v", err)
-        } else if s.uaRunner != nil {
-                if err := s.uaRunner.Configure(settings); err != nil {
-                        log.Printf("uploadassistant configure: %v", err)
-                }
-        }
+	settings, err := uploadassistant.FromConfig(*s.cfg)
+	if err != nil {
+		log.Printf("uploadassistant: %v", err)
+	} else if s.uaRunner != nil {
+		if err := s.uaRunner.Configure(settings); err != nil {
+			log.Printf("uploadassistant configure: %v", err)
+		}
+	}
 
-        trackers := s.cfg.UploadAssistantTrackerCodes()
-        if len(trackers) == 0 {
-                trackers = []string{"BHD", "ATH"}
-        }
-        if s.uaScanner == nil {
-                s.uaScanner = uploadassistant.NewScanner(trackers, uploadassistant.WithTTL(uploadAssistantScanTTL))
-        } else {
-                s.uaScanner.UpdateTrackers(trackers)
-        }
+	trackers := s.cfg.UploadAssistantTrackerCodes()
+	if len(trackers) == 0 {
+		trackers = []string{"BHD", "ATH"}
+	}
+	if s.uaScanner == nil {
+		s.uaScanner = uploadassistant.NewScanner(trackers, uploadassistant.WithTTL(uploadAssistantScanTTL))
+	} else {
+		s.uaScanner.UpdateTrackers(trackers)
+	}
 }
 
 func (s *Server) testRadarr(ctx context.Context, force bool) (bool, string) {

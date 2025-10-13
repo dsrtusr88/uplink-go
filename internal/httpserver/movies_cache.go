@@ -61,13 +61,14 @@ func (s *Server) getRadarrMovies(ctx context.Context, force bool) ([]radarr.Movi
 	fetchTime := time.Now()
 
 	s.moviesMu.Lock()
-	defer s.moviesMu.Unlock()
-
 	if err != nil {
 		s.moviesCacheErr = err
 		if len(s.moviesCache) > 0 {
-			return cloneRadarrMovies(s.moviesCache), true, err
+			moviesCopy := cloneRadarrMovies(s.moviesCache)
+			s.moviesMu.Unlock()
+			return moviesCopy, true, err
 		}
+		s.moviesMu.Unlock()
 		return nil, false, err
 	}
 
@@ -75,6 +76,9 @@ func (s *Server) getRadarrMovies(ctx context.Context, force bool) ([]radarr.Movi
 	s.moviesCache = cached
 	s.moviesCacheFetched = fetchTime
 	s.moviesCacheErr = nil
+	s.moviesMu.Unlock()
+
+	s.invalidateMoviesCollection()
 
 	return cloneRadarrMovies(movies), false, nil
 }
