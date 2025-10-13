@@ -157,6 +157,7 @@ func TestSettingsTemplateRendersUploadAssistantJSON(t *testing.T) {
 		UploadAssistantTypes:    uploadAssistantTypeOptions(),
 		UploadAssistantNextIdx:  len(entryViews),
 		UploadAssistantUserArgs: "{\n  \"entries\": []\n}",
+		UploadAssistantBuilder:  uploadAssistantBuilderSections,
 	}
 
 	var buf bytes.Buffer

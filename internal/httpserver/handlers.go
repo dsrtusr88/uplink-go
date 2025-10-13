@@ -143,6 +143,7 @@ type settingsPageData struct {
 	UploadAssistantTypes    []uploadAssistantTypeOption
 	UploadAssistantNextIdx  int
 	UploadAssistantUserArgs string
+	UploadAssistantBuilder  []uploadAssistantBuilderSection
 	Flash                   *flash
 }
 
@@ -747,6 +748,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		UploadAssistantTypes:    uploadAssistantTypeOptions(),
 		UploadAssistantNextIdx:  nextIdx,
 		UploadAssistantUserArgs: cfg.UploadAssistantUserArgs,
+		UploadAssistantBuilder:  uploadAssistantBuilderSections,
 	}
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
@@ -815,6 +817,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			UploadAssistantTypes:    uploadAssistantTypeOptions(),
 			UploadAssistantNextIdx:  len(entryViews),
 			UploadAssistantUserArgs: uaUserArgs,
+			UploadAssistantBuilder:  uploadAssistantBuilderSections,
 			Flash: &flash{
 				Kind:    "error",
 				Message: "Invalid Upload Assistant entry: " + entriesErr.Error(),
@@ -847,6 +850,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			UploadAssistantTypes:    uploadAssistantTypeOptions(),
 			UploadAssistantNextIdx:  len(entryViews),
 			UploadAssistantUserArgs: uaUserArgs,
+			UploadAssistantBuilder:  uploadAssistantBuilderSections,
 			Flash: &flash{
 				Kind:    "error",
 				Message: "Upload Assistant config is invalid: " + buildErr.Error(),
@@ -910,6 +914,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		UploadAssistantTypes:    uploadAssistantTypeOptions(),
 		UploadAssistantNextIdx:  len(entryViews),
 		UploadAssistantUserArgs: uaUserArgs,
+		UploadAssistantBuilder:  uploadAssistantBuilderSections,
 		Flash: &flash{
 			Kind:    flashType,
 			Message: "Settings saved. " + msg,
