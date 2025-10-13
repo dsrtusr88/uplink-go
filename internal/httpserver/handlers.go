@@ -25,6 +25,12 @@ type page struct {
 	Template string
 	Flash    *flash
 	Data     any
+	Subnav   []subnavItem
+}
+
+type subnavItem struct {
+	Label string
+	Href  string
 }
 
 type progressState struct {
@@ -147,6 +153,13 @@ type settingsPageData struct {
 	UploadAssistantUserArgs string
 	UploadAssistantBuilder  []uploadAssistantBuilderSection
 	Flash                   *flash
+}
+
+var settingsSubnavItems = []subnavItem{
+	{Label: "Radarr Configuration", Href: "/settings#radarr-settings"},
+	{Label: "Upload Assistant", Href: "/settings#upload-assistant-settings"},
+	{Label: "Config Builder", Href: "/settings#upload-assistant-builder"},
+	{Label: "user_args.json", Href: "/settings#upload-assistant-user-args"},
 }
 
 func makeUploadAssistantEntryViews(entries []config.UploadAssistantEntry) []uploadAssistantEntryView {
@@ -755,7 +768,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 		UploadAssistantBuilder:  uploadAssistantBuilderSections,
 	}
 
-	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
+	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnavItems})
 	if renderErr != nil {
 		http.Error(w, renderErr.Error(), http.StatusInternalServerError)
 		return
@@ -831,7 +844,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 				Message: "Invalid Upload Assistant entry: " + entriesErr.Error(),
 			},
 		}
-		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnavItems})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
 		}
@@ -866,7 +879,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 				Message: "Upload Assistant config is invalid: " + buildErr.Error(),
 			},
 		}
-		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnavItems})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
 		}
@@ -936,7 +949,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 
-	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d})
+	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnavItems})
 	if renderErr != nil {
 		http.Error(w, renderErr.Error(), http.StatusInternalServerError)
 		return

@@ -46,7 +46,7 @@
         nav {
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 14px;
         }
         nav a {
             color: var(--muted);
@@ -55,6 +55,30 @@
             padding: 8px 12px;
             border-radius: 10px;
             transition: background 0.15s ease, color 0.15s ease;
+        }
+        .nav-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .nav-sub {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            margin-left: 14px;
+            padding-left: 12px;
+            border-left: 1px solid rgba(255,255,255,0.06);
+        }
+        .nav-sub a {
+            font-size: 0.82rem;
+            padding: 6px 10px;
+            border-radius: 8px;
+            background: transparent;
+        }
+        .nav-sub a:hover,
+        .nav-sub a:focus {
+            background: rgba(78,155,255,0.1);
+            color: var(--text);
         }
         nav a:hover,
         nav a:focus {
@@ -378,8 +402,10 @@
         }
         @media (max-width: 860px) {
             body {flex-direction: column;}
-            .sidebar {width: auto; flex-direction: row; align-items: center; justify-content: space-between; padding: 18px 20px;}
-            nav {flex-direction: row;}
+            .sidebar {width: auto; flex-direction: row; align-items: flex-start; justify-content: space-between; padding: 18px 20px;}
+            nav {flex-direction: row; flex-wrap: wrap; gap: 10px;}
+            .nav-group {flex: 1 1 100%;}
+            .nav-sub {margin-left: 0; padding-left: 0; border-left: none; border-top: 1px solid rgba(255,255,255,0.06); padding-top: 8px;}
             main {padding: 24px;}
         }
     </style>
@@ -391,7 +417,16 @@
             <a href="/" class="{{if eq .Title "Dashboard"}}active{{end}}">Dashboard</a>
             <a href="/work-status" class="{{if eq .Title "Work Status"}}active{{end}}">Work Status</a>
             <a href="/movies" class="{{if eq .Title "Library"}}active{{end}}">Library</a>
-            <a href="/settings" class="{{if eq .Title "Settings"}}active{{end}}">Settings</a>
+            <div class="nav-group">
+                <a href="/settings" class="{{if eq .Title "Settings"}}active{{end}}">Settings</a>
+                {{if and (eq .Title "Settings") .Subnav}}
+                <div class="nav-sub">
+                    {{range .Subnav}}
+                    <a href="{{.Href}}">{{.Label}}</a>
+                    {{end}}
+                </div>
+                {{end}}
+            </div>
         </nav>
     </aside>
     <main>

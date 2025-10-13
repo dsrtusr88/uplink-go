@@ -1,6 +1,5 @@
 {{define "settings.content"}}
 <div class="card">
-    <h2>Radarr Configuration</h2>
     <form method="post" action="/settings">
         <div class="form-grid">
             <div>
@@ -73,29 +72,80 @@
                 </label>
                 <p class="muted">Keep movies that Radarr is waiting to download.</p>
             </div>
-        </div>
-        <h2 style="margin-top:40px;">Upload Assistant</h2>
-        <p class="muted">Configure the bundled Upload Assistant so uploads can run without leaving Uplink.</p>
-        <div class="form-grid">
-            <div>
-                <label>
-                    <input type="checkbox" id="ua_enabled" name="ua_enabled" value="1" {{if .UploadAssistantEnabled}}checked{{end}}>
-                    Enable Upload Assistant
-                </label>
-                <p class="muted">Toggle the Upload Assistant runner inside Uplink.</p>
+            <h3 style="margin-top:28px;">Metadata Providers</h3>
+            <p class="muted">Supplying one or both keys enables automatic TMDB/IMDB lookups to detect adult content.</p>
+            <div class="form-grid">
+                <div>
+                    <label for="tmdb_apikey">TMDB API Key</label>
+                    <input type="text" id="tmdb_apikey" name="tmdb_apikey" value="{{.TMDBKey}}" placeholder="tmdb api key">
+                </div>
+                <div>
+                    <label for="omdb_apikey">OMDb API Key</label>
+                    <input type="text" id="omdb_apikey" name="omdb_apikey" value="{{.OMDBKey}}" placeholder="omdb api key (optional)">
+                </div>
+                <div>
+                    <label for="imdb_apikey">IMDb API Key</label>
+                    <input type="text" id="imdb_apikey" name="imdb_apikey" value="{{.IMDbKey}}" placeholder="imdb-api.com key (optional)">
+                </div>
             </div>
-            <div>
-                <label for="ua_python">Python executable</label>
-                <input type="text" id="ua_python" name="ua_python" value="{{.UploadAssistantPython}}" placeholder="python3">
-                <p class="muted">Interpreter used when invoking <code>upload.py</code>.</p>
+            <h3 style="margin-top:28px;">Library Filters</h3>
+            <p class="muted">Choose which Radarr titles appear on the Library page and are queued for analysis.</p>
+            <div class="form-grid">
+                <div>
+                    <label>
+                        <input type="checkbox" id="include_monitored" name="include_monitored" value="1" {{if .IncludeMonitored}}checked{{end}}>
+                        Include monitored titles
+                    </label>
+                    <p class="muted">Show movies Radarr is currently monitoring.</p>
+                </div>
+                <div>
+                    <label>
+                        <input type="checkbox" id="include_unmonitored" name="include_unmonitored" value="1" {{if .IncludeUnmonitored}}checked{{end}}>
+                        Include unmonitored titles
+                    </label>
+                    <p class="muted">Show movies that are no longer monitored.</p>
+                </div>
+                <div>
+                    <label>
+                        <input type="checkbox" id="include_existing" name="include_existing" value="1" {{if .IncludeExisting}}checked{{end}}>
+                        Include titles with files
+                    </label>
+                    <p class="muted">Keep movies that already exist on disk.</p>
+                </div>
+                <div>
+                    <label>
+                        <input type="checkbox" id="include_missing" name="include_missing" value="1" {{if .IncludeMissing}}checked{{end}}>
+                        Include missing titles
+                    </label>
+                    <p class="muted">Keep movies that Radarr is waiting to download.</p>
+                </div>
             </div>
-            <div>
-                <label for="ua_workdir">Working directory</label>
-                <input type="text" id="ua_workdir" name="ua_workdir" value="{{.UploadAssistantWorkDir}}" placeholder="third_party/upload-assistant">
-                <p class="muted">Path to the Upload Assistant checkout.</p>
+        </section>
+        <hr style="margin:40px 0;">
+        <section class="settings-section" id="upload-assistant-settings">
+            <h2>Upload Assistant</h2>
+            <p class="muted">Configure the bundled Upload Assistant so uploads can run without leaving Uplink.</p>
+            <div class="form-grid">
+                <div>
+                    <label>
+                        <input type="checkbox" id="ua_enabled" name="ua_enabled" value="1" {{if .UploadAssistantEnabled}}checked{{end}}>
+                        Enable Upload Assistant
+                    </label>
+                    <p class="muted">Toggle the Upload Assistant runner inside Uplink.</p>
+                </div>
+                <div>
+                    <label for="ua_python">Python executable</label>
+                    <input type="text" id="ua_python" name="ua_python" value="{{.UploadAssistantPython}}" placeholder="python3">
+                    <p class="muted">Interpreter used when invoking <code>upload.py</code>.</p>
+                </div>
+                <div>
+                    <label for="ua_workdir">Working directory</label>
+                    <input type="text" id="ua_workdir" name="ua_workdir" value="{{.UploadAssistantWorkDir}}" placeholder="third_party/upload-assistant">
+                    <p class="muted">Path to the Upload Assistant checkout.</p>
+                </div>
             </div>
-        </div>
-        <div class="ua-config-builder">
+        </section>
+        <div class="ua-config-builder" id="upload-assistant-builder">
             <div>
                 <label>Upload Assistant configuration</label>
                 <p class="muted">Define sections, optional subsections, and keys to build <code>data/config.py</code> automatically.</p>
@@ -103,7 +153,7 @@
             </div>
             <div class="ua-builder" id="ua-builder">
                 <h4 style="margin:0 0 8px;">Start from example-config.py</h4>
-                <p class="muted" style="margin:0 0 12px;">Pick presets from the bundled Upload Assistant example configuration and adjust as needed.</p>
+                <p class="muted" style="margin:0 0 12px;">Presets are parsed from the bundled Upload Assistant example configuration and grouped for quick selection.</p>
                 <div class="ua-builder-sections">
                     {{range .UploadAssistantBuilder}}
                     <details class="ua-builder-section">
@@ -118,6 +168,7 @@
                                 <div class="ua-builder-entry-label">
                                     <code>{{.Section}}{{if .Subsection}}.{{.Subsection}}{{end}}.{{.Key}}</code>
                                     <span class="muted">{{.Type.Label}} &bull; Default: <code>{{.DefaultDisplay}}</code></span>
+                                    {{if .Help}}<p class="muted ua-builder-entry-help">{{.Help}}</p>{{end}}
                                 </div>
                                 <div>
                                     <button type="button" class="button-secondary button-small ua-builder-add"
@@ -137,13 +188,17 @@
                         <div class="ua-builder-subsections">
                             {{range .Subsections}}
                             <details class="ua-builder-subsection">
-                                <summary><span>{{.Name}}</span></summary>
+                                <summary>
+                                    <span>{{.Name}}</span>
+                                    {{if .Description}}<span class="muted"> &ndash; {{.Description}}</span>{{end}}
+                                </summary>
                                 <div class="ua-builder-entries">
                                     {{range .Entries}}
                                     <div class="ua-builder-entry">
                                         <div class="ua-builder-entry-label">
                                             <code>{{.Section}}.{{.Subsection}}.{{.Key}}</code>
                                             <span class="muted">{{.Type.Label}} &bull; Default: <code>{{.DefaultDisplay}}</code></span>
+                                            {{if .Help}}<p class="muted ua-builder-entry-help">{{.Help}}</p>{{end}}
                                         </div>
                                         <div>
                                             <button type="button" class="button-secondary button-small ua-builder-add"
@@ -243,7 +298,7 @@
                 </div>
             </template>
         </div>
-        <div style="margin-top:24px;">
+        <div style="margin-top:24px;" id="upload-assistant-user-args">
             <label for="ua_user_args">user_args.json (optional)</label>
             <textarea id="ua_user_args" name="ua_user_args" rows="8" placeholder='{"entries": []}'>{{.UploadAssistantUserArgs}}</textarea>
             <p class="muted">Optional overrides matching Upload Assistant&#39;s <code>user_args.json</code>. Leave blank if unused.</p>

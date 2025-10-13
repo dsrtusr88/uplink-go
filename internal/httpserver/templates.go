@@ -42,13 +42,15 @@ func (t *templateStore) Render(w http.ResponseWriter, p page) error {
 	}
 
 	layoutData := struct {
-		Title string
-		Flash *flash
-		Body  template.HTML
+		Title  string
+		Flash  *flash
+		Body   template.HTML
+		Subnav []subnavItem
 	}{
-		Title: p.Title,
-		Flash: p.Flash,
-		Body:  template.HTML(content.String()),
+		Title:  p.Title,
+		Flash:  p.Flash,
+		Body:   template.HTML(content.String()),
+		Subnav: p.Subnav,
 	}
 
 	// Prefer the named layout definition when present, otherwise fall back to the
