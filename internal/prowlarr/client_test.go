@@ -22,7 +22,9 @@ func TestBoolishUnmarshalJSON(t *testing.T) {
 		{name: "OffString", input: `"off"`, want: false},
 		{name: "Null", input: "null", want: false},
 		{name: "EmptyString", input: `""`, want: false},
-		{name: "InvalidString", input: `"maybe"`, wantErr: true},
+                {name: "HiddenString", input: `"hidden"`, want: true},
+                {name: "VisibleString", input: `"visible"`, want: false},
+                {name: "InvalidString", input: `"maybe"`, wantErr: true},
 	}
 
 	for _, tc := range cases {
