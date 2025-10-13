@@ -10,17 +10,26 @@ import (
 	"strings"
 )
 
+const DefaultUploadAssistantPython = "python3"
+
+var DefaultUploadAssistantWorkDir = filepath.Join("third_party", "upload-assistant")
+
 // Config holds persistent app settings.
 type Config struct {
-	RadarrURL          string `yaml:"radarr_url"`
-	RadarrKey          string `yaml:"radarr_apikey"`
-	TMDBKey            string `yaml:"tmdb_apikey"`
-	OMDBKey            string `yaml:"omdb_apikey"`
-	IMDbKey            string `yaml:"imdb_apikey"`
-	IncludeMonitored   bool   `yaml:"include_monitored"`
-	IncludeUnmonitored bool   `yaml:"include_unmonitored"`
-	IncludeMissing     bool   `yaml:"include_missing"`
-	IncludeExisting    bool   `yaml:"include_existing"`
+	RadarrURL               string `yaml:"radarr_url"`
+	RadarrKey               string `yaml:"radarr_apikey"`
+	TMDBKey                 string `yaml:"tmdb_apikey"`
+	OMDBKey                 string `yaml:"omdb_apikey"`
+	IMDbKey                 string `yaml:"imdb_apikey"`
+	IncludeMonitored        bool   `yaml:"include_monitored"`
+	IncludeUnmonitored      bool   `yaml:"include_unmonitored"`
+	IncludeMissing          bool   `yaml:"include_missing"`
+	IncludeExisting         bool   `yaml:"include_existing"`
+	UploadAssistantEnabled  bool   `yaml:"upload_assistant_enabled"`
+	UploadAssistantPython   string `yaml:"upload_assistant_python"`
+	UploadAssistantWorkDir  string `yaml:"upload_assistant_workdir"`
+	UploadAssistantConfig   string `yaml:"upload_assistant_config_py"`
+	UploadAssistantUserArgs string `yaml:"upload_assistant_user_args"`
 }
 
 // Path where we store the YAML file.
@@ -44,15 +53,44 @@ func path() (string, error) {
 // Load reads config from file; if missing, it also seeds from env vars.
 func Load() (*Config, error) {
 	cfg := &Config{
-		RadarrURL:          os.Getenv("RADARR_URL"),
-		RadarrKey:          os.Getenv("RADARR_APIKEY"),
-		TMDBKey:            os.Getenv("TMDB_APIKEY"),
-		OMDBKey:            os.Getenv("OMDB_APIKEY"),
-		IMDbKey:            os.Getenv("IMDB_APIKEY"),
-		IncludeMonitored:   true,
-		IncludeUnmonitored: true,
-		IncludeMissing:     true,
-		IncludeExisting:    true,
+		RadarrURL:              os.Getenv("RADARR_URL"),
+		RadarrKey:              os.Getenv("RADARR_APIKEY"),
+		TMDBKey:                os.Getenv("TMDB_APIKEY"),
+		OMDBKey:                os.Getenv("OMDB_APIKEY"),
+		IMDbKey:                os.Getenv("IMDB_APIKEY"),
+		IncludeMonitored:       true,
+		IncludeUnmonitored:     true,
+		IncludeMissing:         true,
+		IncludeExisting:        true,
+		UploadAssistantPython:  DefaultUploadAssistantPython,
+		UploadAssistantWorkDir: DefaultUploadAssistantWorkDir,
+	}
+
+	normalizeMultiline := func(raw string) string {
+		if raw == "" {
+			return ""
+		}
+		raw = strings.ReplaceAll(raw, "\r\n", "\n")
+		raw = strings.ReplaceAll(raw, "\r", "\n")
+		raw = strings.ReplaceAll(raw, "\\n", "\n")
+		return strings.TrimRight(raw, "\n")
+	}
+	if v := strings.TrimSpace(os.Getenv("UPLOAD_ASSISTANT_ENABLED")); v != "" {
+		if b, ok := parseBool(v); ok {
+			cfg.UploadAssistantEnabled = b
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("UPLOAD_ASSISTANT_PYTHON")); v != "" {
+		cfg.UploadAssistantPython = v
+	}
+	if v := strings.TrimSpace(os.Getenv("UPLOAD_ASSISTANT_WORKDIR")); v != "" {
+		cfg.UploadAssistantWorkDir = v
+	}
+	if v := os.Getenv("UPLOAD_ASSISTANT_CONFIG_PY"); v != "" {
+		cfg.UploadAssistantConfig = normalizeMultiline(v)
+	}
+	if v := os.Getenv("UPLOAD_ASSISTANT_USER_ARGS"); v != "" {
+		cfg.UploadAssistantUserArgs = normalizeMultiline(v)
 	}
 
 	p, err := path()
@@ -104,6 +142,23 @@ func (c *Config) Save() error {
 		fmt.Sprintf("include_missing: %t", c.IncludeMissing),
 		fmt.Sprintf("include_existing: %t", c.IncludeExisting),
 	)
+	lines = append(lines,
+		fmt.Sprintf("upload_assistant_enabled: %t", c.UploadAssistantEnabled),
+		fmt.Sprintf("upload_assistant_python: %s", strings.TrimSpace(c.UploadAssistantPython)),
+		fmt.Sprintf("upload_assistant_workdir: %s", strings.TrimSpace(c.UploadAssistantWorkDir)),
+	)
+	if strings.TrimSpace(c.UploadAssistantConfig) != "" {
+		lines = append(lines, "upload_assistant_config_py: |")
+		for _, line := range strings.Split(c.UploadAssistantConfig, "\n") {
+			lines = append(lines, "  "+line)
+		}
+	}
+	if strings.TrimSpace(c.UploadAssistantUserArgs) != "" {
+		lines = append(lines, "upload_assistant_user_args: |")
+		for _, line := range strings.Split(c.UploadAssistantUserArgs, "\n") {
+			lines = append(lines, "  "+line)
+		}
+	}
 	for _, line := range lines {
 		if _, err := writer.WriteString(line + "\n"); err != nil {
 			return err
@@ -117,17 +172,54 @@ func (c *Config) Save() error {
 
 func parseConfig(data []byte, cfg *Config) error {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
+	var (
+		blockKey   string
+		blockLines []string
+	)
+	flushBlock := func() {
+		if blockKey == "" {
+			return
+		}
+		joined := strings.Join(blockLines, "\n")
+		switch blockKey {
+		case "upload_assistant_config_py":
+			cfg.UploadAssistantConfig = strings.TrimRight(joined, "\n")
+		case "upload_assistant_user_args":
+			cfg.UploadAssistantUserArgs = strings.TrimRight(joined, "\n")
+		}
+		blockKey = ""
+		blockLines = blockLines[:0]
+	}
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
+		rawLine := scanner.Text()
+		trimmed := strings.TrimSpace(rawLine)
+		if blockKey != "" {
+			if trimmed == "" {
+				blockLines = append(blockLines, "")
+				continue
+			}
+			if strings.HasPrefix(rawLine, "  ") || strings.HasPrefix(rawLine, "\t") {
+				line := strings.TrimPrefix(rawLine, "  ")
+				line = strings.TrimPrefix(line, "\t")
+				blockLines = append(blockLines, line)
+				continue
+			}
+			flushBlock()
+		}
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		parts := strings.SplitN(line, ":", 2)
+		parts := strings.SplitN(trimmed, ":", 2)
 		if len(parts) != 2 {
 			continue
 		}
 		key := strings.TrimSpace(parts[0])
 		value := strings.TrimSpace(parts[1])
+		if value == "|" {
+			blockKey = strings.ToLower(key)
+			blockLines = blockLines[:0]
+			continue
+		}
 		value = strings.Trim(value, "\"'")
 		switch strings.ToLower(key) {
 		case "radarr_url":
@@ -156,8 +248,21 @@ func parseConfig(data []byte, cfg *Config) error {
 			if v, ok := parseBool(value); ok {
 				cfg.IncludeExisting = v
 			}
+		case "upload_assistant_enabled":
+			if v, ok := parseBool(value); ok {
+				cfg.UploadAssistantEnabled = v
+			}
+		case "upload_assistant_python":
+			cfg.UploadAssistantPython = value
+		case "upload_assistant_workdir":
+			cfg.UploadAssistantWorkDir = value
+		case "upload_assistant_config_py":
+			cfg.UploadAssistantConfig = value
+		case "upload_assistant_user_args":
+			cfg.UploadAssistantUserArgs = value
 		}
 	}
+	flushBlock()
 	return scanner.Err()
 }
 
