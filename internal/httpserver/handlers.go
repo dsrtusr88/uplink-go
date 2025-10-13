@@ -18,6 +18,7 @@ import (
 
 	"github.com/dsrtusr88/uplink-go/internal/config"
 	"github.com/dsrtusr88/uplink-go/internal/prowlarr"
+	"github.com/dsrtusr88/uplink-go/internal/qui"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/dsrtusr88/uplink-go/internal/uploadassistant"
 )
@@ -173,6 +174,9 @@ type settingsPageData struct {
 	RadarrKey                  string
 	ProwlarrURL                string
 	ProwlarrKey                string
+	QuiURL                     string
+	QuiKey                     string
+	QuiClientName              string
 	TMDBKey                    string
 	TMDBRootCA                 string
 	OMDBKey                    string
@@ -194,6 +198,8 @@ type settingsPageData struct {
 	UploadAssistantBuilderJSON template.JS
 	ProwlarrConnected          bool
 	ProwlarrMessage            string
+	QuiConnected               bool
+	QuiMessage                 string
 	Flash                      *flash
 	ActiveSection              string
 }
@@ -202,6 +208,13 @@ type prowlarrTrackerSuggestion struct {
 	Code           string                 `json:"code"`
 	Name           string                 `json:"name"`
 	Implementation string                 `json:"implementation"`
+	Entries        []prowlarrTrackerEntry `json:"entries"`
+}
+
+type prowlarrDownloadClientSuggestion struct {
+	Name           string                 `json:"name"`
+	Implementation string                 `json:"implementation"`
+	Subsection     string                 `json:"subsection"`
 	Entries        []prowlarrTrackerEntry `json:"entries"`
 }
 
@@ -216,9 +229,18 @@ type prowlarrTrackerEntry struct {
 	Help       string   `json:"help,omitempty"`
 }
 
+type quiInstanceSuggestion struct {
+	ID      int                    `json:"id"`
+	Name    string                 `json:"name"`
+	Host    string                 `json:"host"`
+	Entries []prowlarrTrackerEntry `json:"entries"`
+	Message string                 `json:"message,omitempty"`
+}
+
 const (
 	settingsSectionRadarr          = "radarr"
 	settingsSectionProwlarr        = "prowlarr"
+	settingsSectionQui             = "qui"
 	settingsSectionUploadAssistant = "upload-assistant"
 	settingsSectionConfigBuilder   = "config-builder"
 	settingsSectionUserArgs        = "user-args"
@@ -232,6 +254,8 @@ func normalizeSettingsSection(raw string) string {
 		return settingsSectionConfigBuilder
 	case settingsSectionUserArgs, "userargs", "user_args":
 		return settingsSectionUserArgs
+	case settingsSectionQui:
+		return settingsSectionQui
 	case settingsSectionProwlarr:
 		return settingsSectionProwlarr
 	case settingsSectionRadarr:
@@ -249,6 +273,7 @@ func settingsSubnav(active string) []subnavItem {
 	}{
 		{label: "Radarr Configuration", section: settingsSectionRadarr},
 		{label: "Prowlarr", section: settingsSectionProwlarr},
+		{label: "Qui", section: settingsSectionQui},
 		{label: "Upload Assistant", section: settingsSectionUploadAssistant},
 		{label: "Config Builder", section: settingsSectionConfigBuilder},
 		{label: "user_args.json", section: settingsSectionUserArgs},
@@ -274,6 +299,9 @@ func newSettingsPageData(cfg config.Config, entries []config.UploadAssistantEntr
 		RadarrKey:                  cfg.RadarrKey,
 		ProwlarrURL:                cfg.ProwlarrURL,
 		ProwlarrKey:                cfg.ProwlarrKey,
+		QuiURL:                     cfg.QuiURL,
+		QuiKey:                     cfg.QuiKey,
+		QuiClientName:              cfg.QuiClientName,
 		TMDBKey:                    cfg.TMDBKey,
 		TMDBRootCA:                 cfg.TMDBRootCA,
 		OMDBKey:                    cfg.OMDBKey,
@@ -428,6 +456,68 @@ func (s *Server) handleProwlarrIndexers(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+func (s *Server) handleProwlarrDownloadClients(w http.ResponseWriter, r *http.Request) {
+	client := s.prowlarrClient()
+	if client == nil {
+		http.Error(w, "Prowlarr is not configured", http.StatusServiceUnavailable)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+
+	downloadClients, err := client.DownloadClients(ctx)
+	if err != nil {
+		http.Error(w, "fetch Prowlarr download clients: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	suggestions, unmatched := prowlarrDownloadClientSuggestions(downloadClients)
+
+	resp := struct {
+		Clients   []prowlarrDownloadClientSuggestion `json:"clients"`
+		Unmatched []string                           `json:"unmatched"`
+	}{
+		Clients:   suggestions,
+		Unmatched: unmatched,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, "encode response: "+err.Error(), http.StatusInternalServerError)
+	}
+}
+
+func (s *Server) handleQuiInstances(w http.ResponseWriter, r *http.Request) {
+	client := s.quiClient()
+	if client == nil {
+		http.Error(w, "Qui is not configured", http.StatusServiceUnavailable)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+
+	instances, err := client.Instances(ctx)
+	if err != nil {
+		http.Error(w, "fetch Qui instances: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	suggestions := s.buildQuiInstanceSuggestions(ctx, instances)
+
+	resp := struct {
+		Instances []quiInstanceSuggestion `json:"instances"`
+	}{
+		Instances: suggestions,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(resp); err != nil {
+		http.Error(w, "encode response: "+err.Error(), http.StatusInternalServerError)
+	}
+}
+
 func prowlarrSuggestionsFromIndexers(indexers []prowlarr.Indexer) ([]prowlarrTrackerSuggestion, []string, []string) {
 	section := trackersBuilderSection()
 	if section == nil {
@@ -488,6 +578,500 @@ func trackersBuilderSection() *uploadAssistantBuilderSection {
 		}
 	}
 	return nil
+}
+
+func torrentClientsBuilderSection() *uploadAssistantBuilderSection {
+	for i := range uploadAssistantBuilderSections {
+		section := &uploadAssistantBuilderSections[i]
+		if strings.EqualFold(section.Label, "TORRENT_CLIENTS") {
+			return section
+		}
+	}
+	return nil
+}
+
+func prowlarrDownloadClientSuggestions(clients []prowlarr.DownloadClient) ([]prowlarrDownloadClientSuggestion, []string) {
+	section := torrentClientsBuilderSection()
+	if section == nil {
+		return nil, nil
+	}
+
+	fieldSection := *section
+	suggestions := make([]prowlarrDownloadClientSuggestion, 0, len(clients))
+	unmatched := make([]string, 0)
+
+	for _, client := range clients {
+		if !strings.EqualFold(strings.TrimSpace(client.Protocol), "torrent") {
+			continue
+		}
+
+		subsectionName, subsection := matchProwlarrDownloadClient(client, &fieldSection)
+		if subsection == nil {
+			name := strings.TrimSpace(client.Name)
+			if name == "" {
+				name = strings.TrimSpace(client.Implementation)
+			}
+			if name == "" {
+				name = fmt.Sprintf("Client %d", client.ID)
+			}
+			unmatched = append(unmatched, name)
+			continue
+		}
+
+		values := buildProwlarrFieldMap(client.Fields)
+		augmentDownloadClientValues(downloadClientKind(client), client, values)
+
+		entries := buildEntriesFromBuilder(*subsection, values)
+		if len(entries) == 0 {
+			continue
+		}
+
+		suggestions = append(suggestions, prowlarrDownloadClientSuggestion{
+			Name:           client.Name,
+			Implementation: client.Implementation,
+			Subsection:     subsectionName,
+			Entries:        entries,
+		})
+	}
+
+	sort.Slice(suggestions, func(i, j int) bool {
+		left := strings.ToLower(strings.TrimSpace(suggestions[i].Subsection))
+		right := strings.ToLower(strings.TrimSpace(suggestions[j].Subsection))
+		if left == right {
+			return strings.ToLower(strings.TrimSpace(suggestions[i].Name)) < strings.ToLower(strings.TrimSpace(suggestions[j].Name))
+		}
+		return left < right
+	})
+	sort.Strings(unmatched)
+
+	return suggestions, unmatched
+}
+
+func matchProwlarrDownloadClient(client prowlarr.DownloadClient, section *uploadAssistantBuilderSection) (string, *uploadAssistantBuilderSubsection) {
+	if section == nil {
+		return "", nil
+	}
+	candidates := prowlarrDownloadClientCandidates(client)
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		for i := range section.Subsections {
+			name := normalizeTrackerCode(section.Subsections[i].Name)
+			if name == candidate {
+				return section.Subsections[i].Name, &section.Subsections[i]
+			}
+		}
+	}
+	return "", nil
+}
+
+func prowlarrDownloadClientCandidates(client prowlarr.DownloadClient) []string {
+	seen := make(map[string]struct{})
+	add := func(raw string) {
+		normalized := normalizeTrackerCode(raw)
+		if normalized != "" {
+			seen[normalized] = struct{}{}
+		}
+	}
+	add(client.Name)
+	add(client.Implementation)
+	add(client.ImplementationName)
+	add(client.ConfigContract)
+	if kind := downloadClientKind(client); kind != "" {
+		add(kind)
+	}
+
+	out := make([]string, 0, len(seen))
+	for candidate := range seen {
+		out = append(out, candidate)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func downloadClientKind(client prowlarr.DownloadClient) string {
+	fields := []string{client.Implementation, client.ImplementationName, client.ConfigContract, client.Name}
+	for _, raw := range fields {
+		lower := strings.ToLower(strings.TrimSpace(raw))
+		switch {
+		case lower == "":
+			continue
+		case strings.Contains(lower, "qbittorrent") || strings.Contains(lower, "qbit"):
+			return "qbittorrent"
+		case strings.Contains(lower, "rtorrent"):
+			return "rtorrent"
+		case strings.Contains(lower, "deluge"):
+			return "deluge"
+		case strings.Contains(lower, "transmission"):
+			return "transmission"
+		}
+	}
+	return ""
+}
+
+func augmentDownloadClientValues(kind string, client prowlarr.DownloadClient, values map[string]prowlarrFieldValue) {
+	normalizedKind := strings.ToLower(strings.TrimSpace(kind))
+	switch normalizedKind {
+	case "qbittorrent":
+		setStringValue(values, "torrent_client", "qbit")
+		host := firstNonEmptyValue(values, "host", "hostname", "address", "url", "base_url")
+		port := firstNonEmptyValue(values, "port", "web_port")
+		useSSL, hasSSL := boolFromValues(values, "use_ssl", "ssl")
+		baseURL, derivedPort := deriveQbitURL(host, port, hasSSL && useSSL)
+		if baseURL != "" {
+			setStringValue(values, "qbit_url", baseURL)
+		}
+		if derivedPort != "" {
+			setStringValue(values, "qbit_port", derivedPort)
+		}
+		if user := firstNonEmptyValue(values, "username", "user"); user != "" {
+			setStringValue(values, "qbit_user", user)
+		}
+		if pass := firstNonEmptyValue(values, "password", "pass"); pass != "" {
+			setStringValue(values, "qbit_pass", pass)
+		}
+		if category := firstNonEmptyValue(values, "category", "categories"); category != "" {
+			setStringValue(values, "qbit_cat", category)
+		}
+		if tags := firstListValue(values, "tags", "tag"); len(tags) > 0 {
+			setListValue(values, "qbit_tag", tags)
+		}
+		if dir := firstNonEmptyValue(values, "torrent_storage_dir", "download_directory", "completed_directory"); dir != "" {
+			setStringValue(values, "torrent_storage_dir", dir)
+		}
+		if skip, ok := boolFromValues(values, "skip_certificate_validation", "ignore_tls"); ok {
+			setStringValue(values, "VERIFY_WEBUI_CERTIFICATE", strings.ToLower(strconv.FormatBool(!skip)))
+		} else if verify, ok := boolFromValues(values, "validate_certificate", "verify_certificate"); ok {
+			setStringValue(values, "VERIFY_WEBUI_CERTIFICATE", strings.ToLower(strconv.FormatBool(verify)))
+		}
+	case "rtorrent":
+		setStringValue(values, "torrent_client", "rtorrent")
+		if url := firstNonEmptyValue(values, "url", "host"); url != "" {
+			setStringValue(values, "rtorrent_url", url)
+		}
+		if label := firstNonEmptyValue(values, "label", "category"); label != "" {
+			setStringValue(values, "rtorrent_label", label)
+		}
+		if dir := firstNonEmptyValue(values, "torrent_storage_dir", "download_directory", "directory"); dir != "" {
+			setStringValue(values, "torrent_storage_dir", dir)
+		}
+	case "deluge":
+		setStringValue(values, "torrent_client", "deluge")
+		if host := firstNonEmptyValue(values, "host", "hostname", "url"); host != "" {
+			setStringValue(values, "deluge_url", host)
+		}
+		if port := firstNonEmptyValue(values, "port"); port != "" {
+			setStringValue(values, "deluge_port", port)
+		}
+		if user := firstNonEmptyValue(values, "username", "user"); user != "" {
+			setStringValue(values, "deluge_user", user)
+		}
+		if pass := firstNonEmptyValue(values, "password", "pass"); pass != "" {
+			setStringValue(values, "deluge_pass", pass)
+		}
+		if dir := firstNonEmptyValue(values, "torrent_storage_dir", "download_directory", "directory"); dir != "" {
+			setStringValue(values, "torrent_storage_dir", dir)
+		}
+	case "transmission":
+		setStringValue(values, "torrent_client", "transmission")
+		if proto, ok := boolFromValues(values, "use_ssl", "ssl"); ok {
+			if proto {
+				setStringValue(values, "transmission_protocol", "https")
+			} else {
+				setStringValue(values, "transmission_protocol", "http")
+			}
+		}
+		host := firstNonEmptyValue(values, "host", "hostname", "url")
+		if host != "" {
+			setStringValue(values, "transmission_host", host)
+			// Infer protocol if not explicitly provided.
+			if _, ok := boolFromValues(values, "use_ssl", "ssl"); !ok {
+				trimmed := strings.ToLower(strings.TrimSpace(host))
+				if strings.HasPrefix(trimmed, "https") {
+					setStringValue(values, "transmission_protocol", "https")
+				} else if strings.HasPrefix(trimmed, "http") {
+					setStringValue(values, "transmission_protocol", "http")
+				}
+			}
+		}
+		if port := firstNonEmptyValue(values, "port"); port != "" {
+			setStringValue(values, "transmission_port", port)
+		}
+		if user := firstNonEmptyValue(values, "username", "user"); user != "" {
+			setStringValue(values, "transmission_username", user)
+		}
+		if pass := firstNonEmptyValue(values, "password", "pass"); pass != "" {
+			setStringValue(values, "transmission_password", pass)
+		}
+		if path := firstNonEmptyValue(values, "url_base", "path", "rpc_path"); path != "" {
+			setStringValue(values, "transmission_path", path)
+		}
+		if dir := firstNonEmptyValue(values, "torrent_storage_dir", "download_directory", "directory"); dir != "" {
+			setStringValue(values, "torrent_storage_dir", dir)
+		}
+	}
+}
+
+func firstNonEmptyValue(values map[string]prowlarrFieldValue, keys ...string) string {
+	for _, key := range keys {
+		normalized := normalizeLookupKey(key)
+		if normalized == "" {
+			continue
+		}
+		field, ok := values[normalized]
+		if !ok {
+			continue
+		}
+		if v := strings.TrimSpace(field.value); v != "" {
+			return v
+		}
+		for _, candidate := range field.values {
+			if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}
+
+func firstListValue(values map[string]prowlarrFieldValue, keys ...string) []string {
+	for _, key := range keys {
+		normalized := normalizeLookupKey(key)
+		if normalized == "" {
+			continue
+		}
+		field, ok := values[normalized]
+		if !ok {
+			continue
+		}
+		if len(field.values) > 0 {
+			out := make([]string, 0, len(field.values))
+			for _, v := range field.values {
+				if trimmed := strings.TrimSpace(v); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
+			if len(out) > 0 {
+				return out
+			}
+		}
+		if strings.TrimSpace(field.value) != "" {
+			if parsed := splitListCandidates(field.value); len(parsed) > 0 {
+				return parsed
+			}
+		}
+	}
+	return nil
+}
+
+func boolFromValues(values map[string]prowlarrFieldValue, keys ...string) (bool, bool) {
+	for _, key := range keys {
+		normalized := normalizeLookupKey(key)
+		if normalized == "" {
+			continue
+		}
+		field, ok := values[normalized]
+		if !ok {
+			continue
+		}
+		if parsed, ok := parseBoolString(field.value); ok {
+			return parsed, true
+		}
+		for _, candidate := range field.values {
+			if parsed, ok := parseBoolString(candidate); ok {
+				return parsed, true
+			}
+		}
+	}
+	return false, false
+}
+
+func parseBoolString(raw string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "true", "1", "yes", "on", "y":
+		return true, true
+	case "false", "0", "no", "off", "n":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func setStringValue(values map[string]prowlarrFieldValue, key string, value string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return
+	}
+	if values == nil {
+		return
+	}
+	normalized := normalizeLookupKey(key)
+	if normalized == "" {
+		return
+	}
+	entry := prowlarrFieldValue{value: value}
+	values[normalized] = entry
+	collapsed := strings.ReplaceAll(normalized, "_", "")
+	if collapsed != normalized {
+		values[collapsed] = entry
+	}
+}
+
+func setListValue(values map[string]prowlarrFieldValue, key string, list []string) {
+	if values == nil {
+		return
+	}
+	normalized := normalizeLookupKey(key)
+	if normalized == "" {
+		return
+	}
+	cleaned := make([]string, 0, len(list))
+	for _, item := range list {
+		if trimmed := strings.TrimSpace(item); trimmed != "" {
+			cleaned = append(cleaned, trimmed)
+		}
+	}
+	if len(cleaned) == 0 {
+		return
+	}
+	entry := prowlarrFieldValue{values: cleaned}
+	values[normalized] = entry
+	collapsed := strings.ReplaceAll(normalized, "_", "")
+	if collapsed != normalized {
+		values[collapsed] = entry
+	}
+}
+
+func deriveQbitURL(host string, port string, useSSL bool) (string, string) {
+	host = strings.TrimSpace(host)
+	port = strings.TrimSpace(port)
+	if host == "" {
+		return "", port
+	}
+
+	raw := host
+	lower := strings.ToLower(host)
+	if !strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://") {
+		scheme := "http"
+		if useSSL {
+			scheme = "https"
+		}
+		raw = scheme + "://" + host
+	}
+
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return strings.TrimRight(raw, "/"), port
+	}
+
+	scheme := parsed.Scheme
+	if useSSL {
+		scheme = "https"
+	} else if scheme == "" {
+		scheme = "http"
+	}
+	hostname := parsed.Hostname()
+	parsedPort := parsed.Port()
+	if port == "" {
+		port = parsedPort
+	}
+	if port == "" {
+		switch scheme {
+		case "https":
+			port = "443"
+		case "http":
+			port = "80"
+		}
+	}
+	path := strings.TrimRight(parsed.Path, "/")
+	base := scheme + "://" + hostname
+	if path != "" {
+		base += path
+	}
+	return strings.TrimRight(base, "/"), port
+}
+
+func normalizeLookupKey(raw string) string {
+	normalized := normalizeProwlarrFieldName(raw)
+	if normalized != "" {
+		return normalized
+	}
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	trimmed = strings.ReplaceAll(trimmed, "-", "_")
+	trimmed = strings.ReplaceAll(trimmed, ".", "_")
+	trimmed = strings.ReplaceAll(trimmed, " ", "_")
+	for strings.Contains(trimmed, "__") {
+		trimmed = strings.ReplaceAll(trimmed, "__", "_")
+	}
+	return strings.Trim(trimmed, "_")
+}
+
+func qbittorrentBuilderSubsection() *uploadAssistantBuilderSubsection {
+	section := torrentClientsBuilderSection()
+	if section == nil {
+		return nil
+	}
+	for i := range section.Subsections {
+		name := strings.ToLower(strings.TrimSpace(section.Subsections[i].Name))
+		switch name {
+		case "qbittorrent", "qbit", "qbt", "q-bittorrent":
+			return &section.Subsections[i]
+		}
+	}
+	return nil
+}
+
+func (s *Server) buildQuiInstanceSuggestions(ctx context.Context, instances []qui.Instance) []quiInstanceSuggestion {
+	if len(instances) == 0 {
+		return nil
+	}
+
+	qb := qbittorrentBuilderSubsection()
+	suggestions := make([]quiInstanceSuggestion, 0, len(instances))
+	for _, instance := range instances {
+		suggestion := quiInstanceSuggestion{
+			ID:   instance.ID,
+			Name: strings.TrimSpace(instance.Name),
+			Host: strings.TrimSpace(instance.Host),
+		}
+
+		if qb == nil {
+			suggestion.Message = "Add a TORRENT_CLIENTS.qbittorrent section to example-config.py to enable suggestions."
+			suggestions = append(suggestions, suggestion)
+			continue
+		}
+
+		proxyURL, warn := s.ensureQuiClientKey(ctx, instance)
+		if warn != "" {
+			suggestion.Message = warn
+		}
+		if proxyURL != "" {
+			values := make(map[string]prowlarrFieldValue)
+			setStringValue(values, "qui_proxy_url", proxyURL)
+			entries := buildEntriesFromBuilder(*qb, values)
+			if len(entries) > 0 {
+				suggestion.Entries = entries
+			} else if suggestion.Message == "" {
+				suggestion.Message = "No matching fields found in example-config.py."
+			}
+		} else if suggestion.Message == "" {
+			suggestion.Message = "Unable to determine Qui proxy URL."
+		}
+
+		suggestions = append(suggestions, suggestion)
+	}
+
+	sort.Slice(suggestions, func(i, j int) bool {
+		left := strings.ToLower(suggestions[i].Name)
+		right := strings.ToLower(suggestions[j].Name)
+		if left == right {
+			return suggestions[i].ID < suggestions[j].ID
+		}
+		return left < right
+	})
+
+	return suggestions
 }
 
 func matchProwlarrIndexer(idx prowlarr.Indexer, section *uploadAssistantBuilderSection) (string, *uploadAssistantBuilderSubsection) {
@@ -603,7 +1187,11 @@ type prowlarrFieldValue struct {
 }
 
 func buildProwlarrTrackerEntries(subsection uploadAssistantBuilderSubsection, idx prowlarr.Indexer) []prowlarrTrackerEntry {
-	values := buildProwlarrFieldMap(idx)
+	values := buildProwlarrFieldMap(idx.Fields)
+	return buildEntriesFromBuilder(subsection, values)
+}
+
+func buildEntriesFromBuilder(subsection uploadAssistantBuilderSubsection, values map[string]prowlarrFieldValue) []prowlarrTrackerEntry {
 	entries := make([]prowlarrTrackerEntry, 0, len(subsection.Entries))
 
 	for _, builderEntry := range subsection.Entries {
@@ -690,9 +1278,9 @@ func splitListCandidates(raw string) []string {
 	return []string{raw}
 }
 
-func buildProwlarrFieldMap(idx prowlarr.Indexer) map[string]prowlarrFieldValue {
+func buildProwlarrFieldMap(fields []prowlarr.Field) map[string]prowlarrFieldValue {
 	values := make(map[string]prowlarrFieldValue)
-	for _, field := range idx.Fields {
+	for _, field := range fields {
 		key := normalizeProwlarrFieldName(field.Name)
 		if key == "" {
 			continue
@@ -1820,6 +2408,9 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 	prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
 	d.ProwlarrConnected = prowlarrOK
 	d.ProwlarrMessage = prowlarrMsg
+	quiOK, quiMsg := s.testQui(r.Context(), false)
+	d.QuiConnected = quiOK
+	d.QuiMessage = quiMsg
 
 	renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 	if renderErr != nil {
@@ -1889,6 +2480,9 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
 		d.ProwlarrConnected = prowlarrOK
 		d.ProwlarrMessage = prowlarrMsg
+		quiOK, quiMsg := s.testQui(r.Context(), false)
+		d.QuiConnected = quiOK
+		d.QuiMessage = quiMsg
 		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
@@ -1925,6 +2519,62 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		})
 		d.ProwlarrConnected = ok
 		d.ProwlarrMessage = msg
+		quiOK, quiMsg := s.testQui(r.Context(), false)
+		d.QuiConnected = quiOK
+		d.QuiMessage = quiMsg
+		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
+		if renderErr != nil {
+			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
+		}
+		return
+
+	case settingsSectionQui:
+		quiURL := strings.TrimSpace(r.FormValue("qui_url"))
+		quiKey := strings.TrimSpace(r.FormValue("qui_apikey"))
+		quiClientName := strings.TrimSpace(r.FormValue("qui_client_name"))
+
+		saveErr := s.updateConfig(func(cfg *config.Config) {
+			urlChanged := strings.TrimSpace(cfg.QuiURL) != quiURL
+			keyChanged := strings.TrimSpace(cfg.QuiKey) != quiKey
+			cfg.QuiURL = quiURL
+			cfg.QuiKey = quiKey
+			if quiClientName != "" {
+				cfg.QuiClientName = quiClientName
+			} else if strings.TrimSpace(cfg.QuiClientName) == "" {
+				cfg.QuiClientName = "Uplink"
+			}
+			if urlChanged || keyChanged || quiURL == "" || quiKey == "" {
+				cfg.QuiClientKeys = nil
+			}
+		})
+		if saveErr != nil {
+			http.Error(w, "failed to save config: "+saveErr.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		ok, msg := s.testQui(r.Context(), true)
+
+		flashType := "success"
+		if !ok {
+			flashType = "warning"
+			if quiURL != "" && quiKey != "" {
+				flashType = "error"
+			}
+		}
+
+		updated := s.configCopy()
+		d := newSettingsPageData(updated, updated.UploadAssistantEntries, section, &flash{
+			Kind:    flashType,
+			Message: "Qui settings saved. " + msg,
+		})
+		d.QuiConnected = ok
+		d.QuiMessage = msg
+		prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
+		d.ProwlarrConnected = prowlarrOK
+		d.ProwlarrMessage = prowlarrMsg
+		quiOK, quiMsg := s.testQui(r.Context(), false)
+		d.QuiConnected = quiOK
+		d.QuiMessage = quiMsg
 		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
@@ -1963,6 +2613,9 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
 		d.ProwlarrConnected = prowlarrOK
 		d.ProwlarrMessage = prowlarrMsg
+		quiOK, quiMsg := s.testQui(r.Context(), false)
+		d.QuiConnected = quiOK
+		d.QuiMessage = quiMsg
 		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)
@@ -2012,6 +2665,9 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		prowlarrOK, prowlarrMsg := s.testProwlarr(r.Context(), false)
 		d.ProwlarrConnected = prowlarrOK
 		d.ProwlarrMessage = prowlarrMsg
+		quiOK, quiMsg := s.testQui(r.Context(), false)
+		d.QuiConnected = quiOK
+		d.QuiMessage = quiMsg
 		renderErr := s.render(w, page{Title: d.Title, Template: "settings.content", Flash: d.Flash, Data: d, Subnav: settingsSubnav(section)})
 		if renderErr != nil {
 			http.Error(w, renderErr.Error(), http.StatusInternalServerError)

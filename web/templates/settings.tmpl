@@ -117,6 +117,41 @@
 </div>
 {{end}}
 
+{{define "settings.qui"}}
+<div class="card" id="qui-settings">
+    <form method="post" action="/settings?section=qui">
+        <input type="hidden" name="section" value="qui">
+        <h2>Qui</h2>
+        <p class="muted">Generate qBittorrent proxy credentials from Qui so Upload Assistant can connect through its reverse proxy.</p>
+        <div class="form-grid">
+            <div>
+                <label for="qui_url">Qui URL</label>
+                <input type="text" id="qui_url" name="qui_url" value="{{.QuiURL}}" placeholder="http://localhost:3000">
+            </div>
+            <div>
+                <label for="qui_apikey">Qui API Key</label>
+                <input type="text" id="qui_apikey" name="qui_apikey" value="{{.QuiKey}}" placeholder="Paste your API key">
+            </div>
+            <div>
+                <label for="qui_client_name">Client name</label>
+                <input type="text" id="qui_client_name" name="qui_client_name" value="{{.QuiClientName}}" placeholder="Uplink">
+                <p class="muted">Used when creating per-instance client API keys inside Qui.</p>
+            </div>
+        </div>
+        <div class="muted" style="margin:12px 0;">
+            {{if .QuiMessage}}
+            <strong>{{if .QuiConnected}}Connected{{else}}Status{{end}}:</strong> {{.QuiMessage}}
+            {{else}}
+            Provide the base URL and API key from Qui&#39;s Settings page.
+            {{end}}
+        </div>
+        <div style="margin-top:24px; display:flex; gap:16px;">
+            <input type="submit" value="Save &amp; Test">
+        </div>
+    </form>
+</div>
+{{end}}
+
 {{define "settings.uploadAssistant"}}
 <div class="card" id="upload-assistant-settings">
     <form method="post" action="/settings?section=upload-assistant">
@@ -277,6 +312,24 @@
                     <div id="ua-prowlarr-status" class="muted" style="min-height:20px;"></div>
                     <div id="ua-prowlarr-list" class="ua-prowlarr-list"></div>
                 </div>
+                <div class="ua-prowlarr" id="ua-prowlarr-clients">
+                    <h4 style="margin:28px 0 8px;">Download clients from Prowlarr</h4>
+                    <p class="muted" style="margin:0 0 12px;">Mirror your torrent download client settings into the builder, including qBittorrent, rTorrent, Deluge, and Transmission.</p>
+                    <div class="button-group" style="margin-bottom:12px; gap:8px;">
+                        <button type="button" class="button-secondary button-small" id="ua-prowlarr-clients-refresh">Refresh download clients</button>
+                    </div>
+                    <div id="ua-prowlarr-clients-status" class="muted" style="min-height:20px;"></div>
+                    <div id="ua-prowlarr-clients-list" class="ua-prowlarr-list"></div>
+                </div>
+                <div class="ua-prowlarr" id="ua-qui">
+                    <h4 style="margin:28px 0 8px;">Qui reverse proxy</h4>
+                    <p class="muted" style="margin:0 0 12px;">Generate Upload Assistant entries that point qBittorrent through Qui&#39;s per-instance proxy endpoints.</p>
+                    <div class="button-group" style="margin-bottom:12px; gap:8px;">
+                        <button type="button" class="button-secondary button-small" id="ua-qui-refresh">Refresh from Qui</button>
+                    </div>
+                    <div id="ua-qui-status" class="muted" style="min-height:20px;"></div>
+                    <div id="ua-qui-list" class="ua-prowlarr-list"></div>
+                </div>
             </div>
         </div>
         <div id="ua-config-entries" class="ua-entries">
@@ -371,6 +424,14 @@
             const prowlarrStatus = document.getElementById('ua-prowlarr-status');
             const prowlarrRefresh = document.getElementById('ua-prowlarr-refresh');
             const prowlarrDefaults = document.getElementById('ua-prowlarr-defaults');
+            const prowlarrClientsRoot = document.getElementById('ua-prowlarr-clients');
+            const prowlarrClientsList = document.getElementById('ua-prowlarr-clients-list');
+            const prowlarrClientsStatus = document.getElementById('ua-prowlarr-clients-status');
+            const prowlarrClientsRefresh = document.getElementById('ua-prowlarr-clients-refresh');
+            const quiRoot = document.getElementById('ua-qui');
+            const quiList = document.getElementById('ua-qui-list');
+            const quiStatus = document.getElementById('ua-qui-status');
+            const quiRefresh = document.getElementById('ua-qui-refresh');
             const builderDataEl = document.getElementById('ua-builder-data');
             const stepper = document.getElementById('ua-stepper');
             const stepSection = document.getElementById('ua-step-section');
@@ -387,6 +448,7 @@
             const stepSelectAll = document.getElementById('ua-step-select-all');
             const stepMultiList = document.getElementById('ua-step-multi-list');
             let prowlarrData = null;
+            let quiSuggestions = null;
             let builderData = [];
 
             const typeLabels = {
@@ -640,12 +702,46 @@
                 }
             };
 
+            const setDefaultTorrentClient = function (name) {
+                if (!name) {
+                    return;
+                }
+                const trimmed = String(name).trim();
+                if (trimmed === '') {
+                    return;
+                }
+                const row = ensureRow({ section: 'DEFAULT', subsection: '', key: 'default_torrent_client', type: 'string', value: trimmed });
+                if (!row) {
+                    return;
+                }
+                const valueInput = row.querySelector('.ua-value-input');
+                if (valueInput) {
+                    valueInput.value = trimmed;
+                }
+            };
+
             const setProwlarrStatus = function (message, kind) {
                 if (!prowlarrStatus) {
                     return;
                 }
                 prowlarrStatus.innerHTML = message || '';
                 prowlarrStatus.setAttribute('data-kind', kind || '');
+            };
+
+            const setProwlarrClientsStatus = function (message, kind) {
+                if (!prowlarrClientsStatus) {
+                    return;
+                }
+                prowlarrClientsStatus.innerHTML = message || '';
+                prowlarrClientsStatus.setAttribute('data-kind', kind || '');
+            };
+
+            const setQuiStatus = function (message, kind) {
+                if (!quiStatus) {
+                    return;
+                }
+                quiStatus.innerHTML = message || '';
+                quiStatus.setAttribute('data-kind', kind || '');
             };
 
             const builderAddEntry = function (entry) {
@@ -708,6 +804,114 @@
                 prowlarrList.appendChild(wrapper);
             };
 
+            const renderProwlarrClientEntries = function (client) {
+                if (!client || !prowlarrClientsList) {
+                    return;
+                }
+                const wrapper = document.createElement('div');
+                wrapper.className = 'ua-prowlarr-item';
+                const header = document.createElement('div');
+                header.className = 'ua-prowlarr-header';
+                const title = document.createElement('strong');
+                const subsection = client.subsection || '';
+                const label = client.name ? client.name : (subsection || 'Download client');
+                if (subsection) {
+                    title.textContent = label + ' (' + subsection + ')';
+                } else {
+                    title.textContent = label;
+                }
+                header.appendChild(title);
+                if (Array.isArray(client.entries) && client.entries.length > 0) {
+                    const addBtn = document.createElement('button');
+                    addBtn.type = 'button';
+                    addBtn.className = 'button-secondary button-small';
+                    addBtn.textContent = 'Add to config';
+                    addBtn.addEventListener('click', function () {
+                        builderAddEntries(client.entries);
+                        if (subsection) {
+                            setDefaultTorrentClient(subsection);
+                        }
+                        let message = 'Added ' + client.entries.length + ' fields for ' + (client.name || subsection || 'client') + '.';
+                        if (subsection) {
+                            message += ' Default torrent client set to ' + subsection + '.';
+                        }
+                        setProwlarrClientsStatus(message, 'success');
+                    });
+                    header.appendChild(addBtn);
+                }
+                wrapper.appendChild(header);
+                if (Array.isArray(client.entries) && client.entries.length > 0) {
+                    const list = document.createElement('ul');
+                    list.className = 'ua-prowlarr-fields';
+                    client.entries.forEach(function (entry) {
+                        const item = document.createElement('li');
+                        const code = entry.section + (entry.subsection ? '.' + entry.subsection : '') + '.' + entry.key;
+                        const defaultText = entry.default ? ' &bull; Default: <code>' + entry.default + '</code>' : '';
+                        const helpText = entry.help ? '<p class="muted">' + entry.help + '</p>' : '';
+                        item.innerHTML = '<code>' + code + '</code> &mdash; <span class="muted">' + entry.type + '</span>' + defaultText + helpText;
+                        list.appendChild(item);
+                    });
+                    wrapper.appendChild(list);
+                } else if (client.message) {
+                    const note = document.createElement('p');
+                    note.className = 'muted';
+                    note.textContent = client.message;
+                    wrapper.appendChild(note);
+                } else {
+                    const empty = document.createElement('p');
+                    empty.className = 'muted';
+                    empty.textContent = 'No matching fields found in example-config.py.';
+                    wrapper.appendChild(empty);
+                }
+                prowlarrClientsList.appendChild(wrapper);
+            };
+
+            const renderQuiInstance = function (instance) {
+                if (!instance || !quiList) {
+                    return;
+                }
+                const wrapper = document.createElement('div');
+                wrapper.className = 'ua-prowlarr-item';
+                const header = document.createElement('div');
+                header.className = 'ua-prowlarr-header';
+                const title = document.createElement('strong');
+                const label = instance.name || ('Instance ' + instance.id);
+                title.textContent = label + (instance.host ? ' (' + instance.host + ')' : '');
+                header.appendChild(title);
+                if (Array.isArray(instance.entries) && instance.entries.length > 0) {
+                    const addBtn = document.createElement('button');
+                    addBtn.type = 'button';
+                    addBtn.className = 'button-secondary button-small';
+                    addBtn.textContent = 'Add to config';
+                    addBtn.addEventListener('click', function () {
+                        builderAddEntries(instance.entries);
+                        setQuiStatus('Added Qui proxy settings for ' + label + '.', 'success');
+                    });
+                    header.appendChild(addBtn);
+                }
+                wrapper.appendChild(header);
+                if (Array.isArray(instance.entries) && instance.entries.length > 0) {
+                    const list = document.createElement('ul');
+                    list.className = 'ua-prowlarr-fields';
+                    instance.entries.forEach(function (entry) {
+                        const item = document.createElement('li');
+                        const code = entry.section + (entry.subsection ? '.' + entry.subsection : '') + '.' + entry.key;
+                        const defaultText = entry.default ? ' &bull; Default: <code>' + entry.default + '</code>' : '';
+                        const helpText = entry.help ? '<p class="muted">' + entry.help + '</p>' : '';
+                        item.innerHTML = '<code>' + code + '</code> &mdash; <span class="muted">' + entry.type + '</span>' + defaultText + helpText;
+                        list.appendChild(item);
+                    });
+                    wrapper.appendChild(list);
+                }
+                if (instance.message) {
+                    const note = document.createElement('p');
+                    note.className = 'muted';
+                    note.textContent = instance.message;
+                    wrapper.appendChild(note);
+                }
+                quiList.appendChild(wrapper);
+            };
+
             const fetchProwlarr = function () {
                 if (!prowlarrList) {
                     return;
@@ -744,6 +948,82 @@
                         }
                         prowlarrData = null;
                         setProwlarrStatus(err && err.message ? err.message : 'Failed to contact Prowlarr.', 'error');
+                    });
+            };
+
+            const fetchProwlarrClients = function () {
+                if (!prowlarrClientsList) {
+                    return;
+                }
+                prowlarrClientsList.innerHTML = '';
+                setProwlarrClientsStatus('Contacting Prowlarr&hellip;', 'loading');
+                fetch('/api/prowlarr/downloadclients', { method: 'GET' })
+                    .then(function (resp) {
+                        if (!resp.ok) {
+                            throw new Error('Failed to reach Prowlarr (' + resp.status + ').');
+                        }
+                        return resp.json();
+                    })
+                    .then(function (data) {
+                        if (!data || !Array.isArray(data.clients) || data.clients.length === 0) {
+                            setProwlarrClientsStatus('Prowlarr is reachable but no torrent clients were matched.', 'warning');
+                            return;
+                        }
+                        prowlarrClientsList.innerHTML = '';
+                        data.clients.forEach(renderProwlarrClientEntries);
+                        let message = 'Fetched ' + data.clients.length + ' download client';
+                        if (data.clients.length !== 1) {
+                            message += 's';
+                        }
+                        if (Array.isArray(data.unmatched) && data.unmatched.length > 0) {
+                            message += '. Skipped: ' + data.unmatched.join(', ');
+                        }
+                        setProwlarrClientsStatus(message + '.', 'success');
+                    })
+                    .catch(function (err) {
+                        if (prowlarrClientsList) {
+                            prowlarrClientsList.innerHTML = '';
+                        }
+                        setProwlarrClientsStatus(err && err.message ? err.message : 'Failed to contact Prowlarr.', 'error');
+                    });
+            };
+
+            const fetchQuiInstances = function () {
+                if (!quiList) {
+                    return;
+                }
+                quiList.innerHTML = '';
+                setQuiStatus('Contacting Qui&hellip;', 'loading');
+                fetch('/api/qui/instances', { method: 'GET' })
+                    .then(function (resp) {
+                        if (resp.status === 503) {
+                            throw new Error('Qui is not configured.');
+                        }
+                        if (!resp.ok) {
+                            throw new Error('Failed to reach Qui (' + resp.status + ').');
+                        }
+                        return resp.json();
+                    })
+                    .then(function (data) {
+                        quiSuggestions = data && Array.isArray(data.instances) ? data.instances : [];
+                        if (!quiSuggestions || quiSuggestions.length === 0) {
+                            setQuiStatus('Qui is reachable but no instances were returned.', 'warning');
+                            return;
+                        }
+                        quiList.innerHTML = '';
+                        quiSuggestions.forEach(renderQuiInstance);
+                        let message = 'Fetched ' + quiSuggestions.length + ' Qui instance';
+                        if (quiSuggestions.length !== 1) {
+                            message += 's';
+                        }
+                        setQuiStatus(message + '.', 'success');
+                    })
+                    .catch(function (err) {
+                        if (quiList) {
+                            quiList.innerHTML = '';
+                        }
+                        quiSuggestions = null;
+                        setQuiStatus(err && err.message ? err.message : 'Failed to contact Qui.', 'error');
                     });
             };
 
@@ -1102,6 +1382,28 @@
             if (prowlarrRoot) {
                 fetchProwlarr();
             }
+
+            if (prowlarrClientsRefresh) {
+                prowlarrClientsRefresh.addEventListener('click', function (evt) {
+                    evt.preventDefault();
+                    fetchProwlarrClients();
+                });
+            }
+
+            if (prowlarrClientsRoot) {
+                fetchProwlarrClients();
+            }
+
+            if (quiRefresh) {
+                quiRefresh.addEventListener('click', function (evt) {
+                    evt.preventDefault();
+                    fetchQuiInstances();
+                });
+            }
+
+            if (quiRoot) {
+                fetchQuiInstances();
+            }
         });
         </script>
 
@@ -1131,6 +1433,8 @@
     {{template "settings.uploadAssistant" .}}
 {{else if eq .ActiveSection "prowlarr"}}
     {{template "settings.prowlarr" .}}
+{{else if eq .ActiveSection "qui"}}
+    {{template "settings.qui" .}}
 {{else if eq .ActiveSection "config-builder"}}
     {{template "settings.builder" .}}
 {{else if eq .ActiveSection "user-args"}}
