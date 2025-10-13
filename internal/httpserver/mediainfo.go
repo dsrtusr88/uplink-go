@@ -81,7 +81,7 @@ func (s *Server) processMediaInfoJob(job mediaInfoJob) {
 		return
 	}
 	fileID := job.movie.MovieFile.ID
-	defer s.finishMediaInfoJob(fileID)
+	defer s.finishMediaInfoJob(fileID, job.movie.ID)
 	if fileID == 0 {
 		return
 	}
@@ -91,13 +91,16 @@ func (s *Server) processMediaInfoJob(job mediaInfoJob) {
 	_, _ = s.lookupMediaInfoWithPath(context.Background(), job.movie, job.path)
 }
 
-func (s *Server) finishMediaInfoJob(fileID int) {
+func (s *Server) finishMediaInfoJob(fileID, movieID int) {
 	if s == nil || fileID == 0 {
 		return
 	}
 	s.mediaInfoQueueMu.Lock()
 	if s.mediaInfoInFlight != nil {
 		delete(s.mediaInfoInFlight, fileID)
+	}
+	if s.mediaInfoPending != nil && movieID > 0 {
+		delete(s.mediaInfoPending, movieID)
 	}
 	s.mediaInfoQueueMu.Unlock()
 }
@@ -123,11 +126,16 @@ func (s *Server) enqueueMediaInfoScan(movie radarr.Movie, path string) bool {
 	if s.mediaInfoInFlight == nil {
 		s.mediaInfoInFlight = make(map[int]struct{})
 	}
+	if s.mediaInfoPending == nil {
+		s.mediaInfoPending = make(map[int]struct{})
+	}
 	if _, exists := s.mediaInfoInFlight[fileID]; exists {
+		s.mediaInfoPending[movie.ID] = struct{}{}
 		s.mediaInfoQueueMu.Unlock()
 		return true
 	}
 	s.mediaInfoInFlight[fileID] = struct{}{}
+	s.mediaInfoPending[movie.ID] = struct{}{}
 	s.mediaInfoQueueMu.Unlock()
 
 	job := mediaInfoJob{movie: movie, path: path}
@@ -138,6 +146,9 @@ func (s *Server) enqueueMediaInfoScan(movie radarr.Movie, path string) bool {
 		s.mediaInfoQueueMu.Lock()
 		if s.mediaInfoInFlight != nil {
 			delete(s.mediaInfoInFlight, fileID)
+		}
+		if s.mediaInfoPending != nil {
+			delete(s.mediaInfoPending, movie.ID)
 		}
 		s.mediaInfoQueueMu.Unlock()
 		return false
@@ -196,15 +207,24 @@ func (s *Server) mediaInfoStatus() (bool, string) {
 	return true, fmt.Sprintf("MediaInfo CLI configured. Library root %q is accessible.", root)
 }
 
-func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) mediaInfoScanSummary {
+func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie, queueMissing bool) mediaInfoScanSummary {
 	summary := mediaInfoScanSummary{}
 	runner := s.mediaInfoRunner()
 	summary.RunnerAvailable = runner != nil
-	if runner == nil || len(movies) == 0 {
+	if len(movies) == 0 {
 		return summary
 	}
 	if ctx == nil {
 		ctx = context.Background()
+	}
+
+	pendingSnapshot := s.mediaInfoPendingSnapshot()
+	if len(pendingSnapshot) > 0 {
+		summary.Pending = pendingSnapshot
+	}
+
+	if runner == nil {
+		return summary
 	}
 
 	for i := range movies {
@@ -215,36 +235,47 @@ func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) 
 		if !needsMediaInfoScan(movie.MovieFile) {
 			continue
 		}
-		summary.Attempted = true
-
+		attempted := false
 		path, err := s.resolveMediaPath(*movie)
 		if err != nil {
+			attempted = true
 			if summary.Failures == nil {
 				summary.Failures = make(map[int]error)
 			}
 			summary.Failures[movie.ID] = err
+			summary.Attempted = summary.Attempted || attempted
 			continue
 		}
 
 		key := mediaInfoCacheKey(movie.MovieFile, path)
 		if info, cachedErr, ok := s.cachedMediaInfo(key); ok {
+			attempted = true
 			if cachedErr != nil {
 				if summary.Failures == nil {
 					summary.Failures = make(map[int]error)
 				}
 				summary.Failures[movie.ID] = cachedErr
+				summary.Attempted = summary.Attempted || attempted
 				continue
 			}
 			summary.Successes++
 			movie.MovieFile.MediaInfo = mergeMediaInfo(info, movie.MovieFile.MediaInfo)
+			summary.Attempted = summary.Attempted || attempted
 			continue
 		}
 
+		if !queueMissing {
+			summary.Attempted = summary.Attempted || attempted
+			continue
+		}
+
+		attempted = true
 		if s.enqueueMediaInfoScan(*movie, path) {
 			if summary.Pending == nil {
 				summary.Pending = make(map[int]struct{})
 			}
 			summary.Pending[movie.ID] = struct{}{}
+			summary.Attempted = summary.Attempted || attempted
 			continue
 		}
 
@@ -252,9 +283,23 @@ func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) 
 			summary.Failures = make(map[int]error)
 		}
 		summary.Failures[movie.ID] = errMediaInfoQueueFull
+		summary.Attempted = summary.Attempted || attempted
 	}
 
 	return summary
+}
+
+func (s *Server) mediaInfoPendingSnapshot() map[int]struct{} {
+	s.mediaInfoQueueMu.Lock()
+	defer s.mediaInfoQueueMu.Unlock()
+	if len(s.mediaInfoPending) == 0 {
+		return nil
+	}
+	snapshot := make(map[int]struct{}, len(s.mediaInfoPending))
+	for id := range s.mediaInfoPending {
+		snapshot[id] = struct{}{}
+	}
+	return snapshot
 }
 
 func (s *Server) lookupMediaInfo(ctx context.Context, movie radarr.Movie) (radarr.MediaInfo, error) {

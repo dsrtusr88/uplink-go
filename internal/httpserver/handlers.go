@@ -2255,7 +2255,7 @@ func (s *Server) handleMoviesSyncResume(w http.ResponseWriter, r *http.Request) 
 	_ = json.NewEncoder(w).Encode(map[string]any{"paused": false})
 }
 
-func (s *Server) handleMovieAnalyze(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleMovieAnalyzeTMDB(w http.ResponseWriter, r *http.Request) {
 	if s.analysis == nil {
 		http.Error(w, "analysis unavailable", http.StatusServiceUnavailable)
 		return
@@ -2303,6 +2303,65 @@ func (s *Server) handleMovieAnalyze(w http.ResponseWriter, r *http.Request) {
 		"queued":    queued,
 		"scheduled": scheduled,
 		"attempts":  entry.Attempts,
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+func (s *Server) handleMovieMediaInfo(w http.ResponseWriter, r *http.Request) {
+	runner := s.mediaInfoRunner()
+	if runner == nil {
+		http.Error(w, "mediainfo is not configured", http.StatusConflict)
+		return
+	}
+
+	id := parsePositiveInt(r.URL.Query().Get("id"), 0)
+	if id <= 0 {
+		http.Error(w, "movie id is required", http.StatusBadRequest)
+		return
+	}
+
+	radarrMovie, ok := s.cachedRadarrMovie(id)
+	if !ok {
+		client := s.radarrClient()
+		if client == nil {
+			http.Error(w, "radarr is not configured", http.StatusServiceUnavailable)
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+		defer cancel()
+
+		movie, err := client.Movie(ctx, id)
+		if err != nil {
+			http.Error(w, "failed to load movie from radarr", http.StatusBadGateway)
+			return
+		}
+		radarrMovie = cloneRadarrMovie(*movie)
+	}
+
+	if !radarrMovie.HasFile || radarrMovie.MovieFile.ID == 0 {
+		http.Error(w, "movie file is unavailable", http.StatusConflict)
+		return
+	}
+
+	path, err := s.resolveMediaPath(radarrMovie)
+	if err != nil {
+		http.Error(w, "media file is not accessible: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	if !s.enqueueMediaInfoScan(radarrMovie, path) {
+		http.Error(w, "unable to queue mediainfo analysis", http.StatusServiceUnavailable)
+		return
+	}
+
+	resp := map[string]any{
+		"id":       radarrMovie.ID,
+		"queued":   true,
+		"filePath": path,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

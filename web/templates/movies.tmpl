@@ -232,6 +232,9 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     let activeFilter = params.get('status') || tableCard.dataset.statusFilter || '';
 
+    let metadataConfigured = (tableCard.dataset.metadataConfigured || '').toLowerCase() === 'true';
+    let mediaInfoAvailable = (tableCard.dataset.mediainfoAvailable || '').toLowerCase() === 'true';
+
     if (filterSelect) {
         filterSelect.value = activeFilter;
     }
@@ -488,17 +491,35 @@ document.addEventListener('DOMContentLoaded', () => {
             updateButton.type = 'button';
             updateButton.className = 'button-secondary button-small movie-update';
             const movieId = typeof row.id === 'number' ? row.id : 0;
-            updateButton.dataset.movieId = movieId > 0 ? movieId.toString() : '';
+
+            const tmdbButton = document.createElement('button');
+            tmdbButton.type = 'button';
+            tmdbButton.className = 'button-secondary button-small movie-action';
+            tmdbButton.dataset.movieId = movieId > 0 ? movieId.toString() : '';
+            tmdbButton.dataset.action = 'tmdb';
             if (row.pending) {
-                updateButton.disabled = true;
-                updateButton.textContent = 'Queued…';
+                tmdbButton.disabled = true;
+                tmdbButton.textContent = 'TMDB queued…';
             } else if (row.scheduled) {
-                updateButton.textContent = 'Retry';
+                tmdbButton.textContent = 'Retry TMDB';
+                tmdbButton.disabled = !metadataConfigured || !movieId;
             } else {
-                updateButton.textContent = 'Update';
+                tmdbButton.textContent = 'TMDB analysis';
+                tmdbButton.disabled = !metadataConfigured || !movieId;
             }
-            if (!movieId) {
-                updateButton.disabled = true;
+            actionsWrapper.appendChild(tmdbButton);
+
+            const mediainfoButton = document.createElement('button');
+            mediainfoButton.type = 'button';
+            mediainfoButton.className = 'button-secondary button-small movie-action';
+            mediainfoButton.dataset.movieId = movieId > 0 ? movieId.toString() : '';
+            mediainfoButton.dataset.action = 'mediainfo';
+            if (row.mediaInfoPending) {
+                mediainfoButton.disabled = true;
+                mediainfoButton.textContent = 'MediaInfo queued…';
+            } else {
+                mediainfoButton.textContent = 'MediaInfo';
+                mediainfoButton.disabled = !movieId || !mediaInfoAvailable || !row.hasFile;
             }
             actionWrapper.appendChild(updateButton);
 
@@ -601,6 +622,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (nextPerPage !== effectivePerPage) {
             effectivePerPage = nextPerPage;
+        }
+
+        if (typeof data.metadataConfigured === 'boolean') {
+            metadataConfigured = data.metadataConfigured;
+            tableCard.dataset.metadataConfigured = metadataConfigured ? 'true' : 'false';
+        }
+        if (typeof data.mediaInfoAvailable === 'boolean') {
+            mediaInfoAvailable = data.mediaInfoAvailable;
+            tableCard.dataset.mediainfoAvailable = mediaInfoAvailable ? 'true' : 'false';
         }
     }
 
