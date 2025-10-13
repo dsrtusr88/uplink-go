@@ -17,6 +17,7 @@ const (
 	defaultMoviesPerPage       = 10
 	maxMoviesPerPage           = 200
 	radarrMoviesRequestTimeout = 60 * time.Second
+	moviesCollectionCacheTTL   = 2 * time.Second
 )
 
 var errRadarrUnavailable = errors.New("radarr unavailable")
@@ -59,6 +60,20 @@ type moviesCollection struct {
 }
 
 func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
+	if s == nil {
+		return moviesCollection{}, errors.New("server is nil")
+	}
+
+	if cached, err, ok := s.cachedMoviesCollection(); ok {
+		return cached, err
+	}
+
+	collection, err := s.buildMoviesCollection(ctx)
+	s.storeMoviesCollection(collection, err)
+	return collection, err
+}
+
+func (s *Server) buildMoviesCollection(ctx context.Context) (moviesCollection, error) {
 	collection := moviesCollection{}
 
 	cfg := s.configCopy()
@@ -267,6 +282,95 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 
 	return collection, nil
+}
+
+func (s *Server) cachedMoviesCollection() (moviesCollection, error, bool) {
+	if s == nil {
+		return moviesCollection{}, nil, false
+	}
+
+	s.moviesCollectionMu.Lock()
+	defer s.moviesCollectionMu.Unlock()
+
+	if s.moviesCollectionFetched.IsZero() {
+		return moviesCollection{}, nil, false
+	}
+	if time.Since(s.moviesCollectionFetched) > moviesCollectionCacheTTL {
+		return moviesCollection{}, nil, false
+	}
+	cached := cloneMoviesCollection(s.moviesCollectionCache)
+	return cached, s.moviesCollectionErr, true
+}
+
+func (s *Server) storeMoviesCollection(collection moviesCollection, err error) {
+	if s == nil {
+		return
+	}
+
+	s.moviesCollectionMu.Lock()
+	s.moviesCollectionCache = cloneMoviesCollection(collection)
+	s.moviesCollectionErr = err
+	s.moviesCollectionFetched = time.Now()
+	s.moviesCollectionMu.Unlock()
+}
+
+func (s *Server) invalidateMoviesCollection() {
+	if s == nil {
+		return
+	}
+
+	s.moviesCollectionMu.Lock()
+	s.moviesCollectionCache = moviesCollection{}
+	s.moviesCollectionErr = nil
+	s.moviesCollectionFetched = time.Time{}
+	s.moviesCollectionMu.Unlock()
+}
+
+func cloneMoviesCollection(in moviesCollection) moviesCollection {
+	out := in
+	out.Rows = cloneMovieRows(in.Rows)
+	out.TrackerReadiness = cloneTrackerStatuses(in.TrackerReadiness)
+	return out
+}
+
+func cloneMovieRows(rows []movieRow) []movieRow {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]movieRow, len(rows))
+	for i, row := range rows {
+		cloned := row
+		if len(row.Genres) > 0 {
+			cloned.Genres = cloneStringSlice(row.Genres)
+		}
+		if len(row.Warnings) > 0 {
+			cloned.Warnings = cloneStringSlice(row.Warnings)
+		}
+		if row.RawMovie != nil {
+			movieCopy := cloneRadarrMovie(*row.RawMovie)
+			cloned.RawMovie = &movieCopy
+		}
+		out[i] = cloned
+	}
+	return out
+}
+
+func cloneTrackerStatuses(in []trackerStatus) []trackerStatus {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]trackerStatus, len(in))
+	copy(out, in)
+	return out
+}
+
+func cloneStringSlice(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
 }
 
 type trackerStatus struct {
