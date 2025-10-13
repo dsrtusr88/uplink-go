@@ -21,11 +21,13 @@ type Client struct {
 
 // NewClient builds a TMDB client using the supplied API key.
 func NewClient(apiKey string) *Client {
-	return &Client{
+	c := &Client{
 		APIKey:  apiKey,
 		BaseURL: "https://api.themoviedb.org/3",
 		HTTP:    &http.Client{Timeout: 10 * time.Second},
 	}
+	c.ensureDefaultTransport()
+	return c
 }
 
 func (c *Client) buildURL(parts ...string) (string, error) {
@@ -62,9 +64,7 @@ func (c *Client) Movie(ctx context.Context, tmdbID int) (*MovieDetails, error) {
 	if c.APIKey == "" {
 		return nil, fmt.Errorf("tmdb api key not configured")
 	}
-	if c.HTTP == nil {
-		c.HTTP = &http.Client{Timeout: 10 * time.Second}
-	}
+	c.ensureHTTPClient()
 
 	url, err := c.buildURL("movie", fmt.Sprintf("%d", tmdbID))
 	if err != nil {
@@ -97,38 +97,79 @@ func (c *Client) Movie(ctx context.Context, tmdbID int) (*MovieDetails, error) {
 // ConfigureRootCAs installs the provided PEM encoded certificates as additional
 // trusted roots for the client's HTTP transport.
 func (c *Client) ConfigureRootCAs(pemData []byte) error {
-	if len(pemData) == 0 {
-		return fmt.Errorf("no PEM data provided")
-	}
+        if len(pemData) == 0 {
+                return fmt.Errorf("no PEM data provided")
+        }
 
-	pool, err := x509.SystemCertPool()
-	if err != nil {
-		pool = x509.NewCertPool()
-	}
+        c.ensureDefaultTransport()
+
+        base := cloneHTTPTransport(c.HTTP.Transport)
+        if base == nil {
+                base = &http.Transport{}
+        }
+        if base.TLSClientConfig == nil {
+                base.TLSClientConfig = &tls.Config{}
+        }
+
+        pool := base.TLSClientConfig.RootCAs
 	if pool == nil {
-		pool = x509.NewCertPool()
+		var err error
+		pool, err = x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
 	}
 	if ok := pool.AppendCertsFromPEM(pemData); !ok {
 		return fmt.Errorf("failed to append custom root CA certificates")
 	}
 
-	base, _ := http.DefaultTransport.(*http.Transport)
-	if base != nil {
-		base = base.Clone()
-	} else {
-		base = &http.Transport{}
-	}
-	if base.TLSClientConfig == nil {
-		base.TLSClientConfig = &tls.Config{}
-	}
 	base.TLSClientConfig.RootCAs = pool
+	c.HTTP.Transport = base
+	return nil
+}
 
+func (c *Client) ensureHTTPClient() {
 	if c.HTTP == nil {
 		c.HTTP = &http.Client{Timeout: 10 * time.Second}
 	}
 	if c.HTTP.Timeout == 0 {
 		c.HTTP.Timeout = 10 * time.Second
 	}
+}
+
+func (c *Client) ensureDefaultTransport() {
+	c.ensureHTTPClient()
+	if c.HTTP.Transport != nil {
+		return
+	}
+
+	base := cloneHTTPTransport(http.DefaultTransport)
+	if base == nil {
+		base = &http.Transport{}
+	}
+	if base.TLSClientConfig == nil {
+		base.TLSClientConfig = &tls.Config{}
+	}
+
+	pool := base.TLSClientConfig.RootCAs
+	if pool == nil {
+		var err error
+		pool, err = x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+	}
+	pool.AppendCertsFromPEM([]byte(letsEncryptISRGRootX1))
+	base.TLSClientConfig.RootCAs = pool
 	c.HTTP.Transport = base
+}
+
+func cloneHTTPTransport(src http.RoundTripper) *http.Transport {
+	if src == nil {
+		return nil
+	}
+	if transport, ok := src.(*http.Transport); ok && transport != nil {
+		return transport.Clone()
+	}
 	return nil
 }
