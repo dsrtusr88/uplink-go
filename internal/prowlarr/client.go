@@ -1,6 +1,7 @@
 package prowlarr
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -49,16 +50,43 @@ func (c *Client) Indexers(ctx context.Context) ([]Indexer, error) {
 	return indexers, nil
 }
 
+func (c *Client) DownloadClients(ctx context.Context) ([]DownloadClient, error) {
+	if c == nil {
+		return nil, errors.New("prowlarr: client is nil")
+	}
+	var clients []DownloadClient
+	if err := c.get(ctx, "/api/v1/downloadclient", &clients); err != nil {
+		return nil, err
+	}
+	return clients, nil
+}
+
 func (c *Client) get(ctx context.Context, path string, v interface{}) error {
+	return c.do(ctx, http.MethodGet, path, nil, v)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, payload interface{}, v interface{}) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+path, nil)
+	var body io.Reader
+	if payload != nil {
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return fmt.Errorf("prowlarr: marshal payload: %w", err)
+		}
+		body = bytes.NewReader(data)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, body)
 	if err != nil {
 		return fmt.Errorf("prowlarr: new request: %w", err)
 	}
 	if c.apiKey != "" {
 		req.Header.Set("X-Api-Key", c.apiKey)
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -81,17 +109,17 @@ func (c *Client) get(ctx context.Context, path string, v interface{}) error {
 }
 
 type Indexer struct {
-	ID                 int            `json:"id"`
-	Name               string         `json:"name"`
-	Implementation     string         `json:"implementation"`
-	ImplementationName string         `json:"implementationName"`
-	AppProfileID       int            `json:"appProfileId"`
-	AppProfileName     string         `json:"appProfileName"`
-	Protocol           string         `json:"protocol"`
-	Fields             []IndexerField `json:"fields"`
+	ID                 int     `json:"id"`
+	Name               string  `json:"name"`
+	Implementation     string  `json:"implementation"`
+	ImplementationName string  `json:"implementationName"`
+	AppProfileID       int     `json:"appProfileId"`
+	AppProfileName     string  `json:"appProfileName"`
+	Protocol           string  `json:"protocol"`
+	Fields             []Field `json:"fields"`
 }
 
-type IndexerField struct {
+type Field struct {
 	Name        string      `json:"name"`
 	Label       string      `json:"label"`
 	Type        string      `json:"type"`
@@ -100,6 +128,16 @@ type IndexerField struct {
 	Hidden      Boolish     `json:"hidden"`
 	HelpText    string      `json:"helpText"`
 	Placeholder string      `json:"placeholder"`
+}
+
+type DownloadClient struct {
+	ID                 int     `json:"id"`
+	Name               string  `json:"name"`
+	Implementation     string  `json:"implementation"`
+	ImplementationName string  `json:"implementationName"`
+	ConfigContract     string  `json:"configContract"`
+	Protocol           string  `json:"protocol"`
+	Fields             []Field `json:"fields"`
 }
 
 type Boolish bool
@@ -141,7 +179,7 @@ func (b Boolish) Bool() bool {
 	return bool(b)
 }
 
-func (f IndexerField) StringValue() string {
+func (f Field) StringValue() string {
 	switch v := f.Value.(type) {
 	case string:
 		return v
@@ -165,7 +203,7 @@ func (f IndexerField) StringValue() string {
 	}
 }
 
-func (f IndexerField) StringSlice() []string {
+func (f Field) StringSlice() []string {
 	switch v := f.Value.(type) {
 	case []interface{}:
 		out := make([]string, 0, len(v))

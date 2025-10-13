@@ -3,10 +3,12 @@ package config
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +22,10 @@ type Config struct {
 	RadarrKey               string `yaml:"radarr_apikey"`
 	ProwlarrURL             string `yaml:"prowlarr_url"`
 	ProwlarrKey             string `yaml:"prowlarr_apikey"`
+	QuiURL                  string `yaml:"qui_url"`
+	QuiKey                  string `yaml:"qui_apikey"`
+	QuiClientName           string `yaml:"qui_client_name"`
+	QuiClientKeys           map[int]string
 	TMDBKey                 string `yaml:"tmdb_apikey"`
 	TMDBRootCA              string `yaml:"tmdb_root_ca"`
 	OMDBKey                 string `yaml:"omdb_apikey"`
@@ -95,6 +101,9 @@ func Load() (*Config, error) {
 		RadarrKey:              os.Getenv("RADARR_APIKEY"),
 		ProwlarrURL:            os.Getenv("PROWLARR_URL"),
 		ProwlarrKey:            os.Getenv("PROWLARR_APIKEY"),
+		QuiURL:                 os.Getenv("QUI_URL"),
+		QuiKey:                 os.Getenv("QUI_APIKEY"),
+		QuiClientName:          "Uplink",
 		TMDBKey:                os.Getenv("TMDB_APIKEY"),
 		TMDBRootCA:             os.Getenv("TMDB_ROOT_CA"),
 		OMDBKey:                os.Getenv("OMDB_APIKEY"),
@@ -119,6 +128,20 @@ func Load() (*Config, error) {
 	}
 	if v := strings.TrimSpace(os.Getenv("UPLOAD_ASSISTANT_WORKDIR")); v != "" {
 		cfg.UploadAssistantWorkDir = v
+	}
+	if v := strings.TrimSpace(os.Getenv("QUI_CLIENT_NAME")); v != "" {
+		cfg.QuiClientName = v
+	}
+	if v := strings.TrimSpace(os.Getenv("QUI_CLIENT_KEYS")); v != "" {
+		var parsed map[string]string
+		if err := json.Unmarshal([]byte(v), &parsed); err == nil {
+			cfg.QuiClientKeys = make(map[int]string, len(parsed))
+			for key, value := range parsed {
+				if id, err := strconv.Atoi(key); err == nil {
+					cfg.QuiClientKeys[id] = value
+				}
+			}
+		}
 	}
 	if v := os.Getenv("UPLOAD_ASSISTANT_CONFIG_PY"); v != "" {
 		cfg.UploadAssistantConfig = normalizeMultilineValue(v)
@@ -172,6 +195,15 @@ func (c *Config) Save() error {
 		fmt.Sprintf("radarr_apikey: %s", strings.TrimSpace(c.RadarrKey)),
 		fmt.Sprintf("prowlarr_url: %s", strings.TrimSpace(c.ProwlarrURL)),
 		fmt.Sprintf("prowlarr_apikey: %s", strings.TrimSpace(c.ProwlarrKey)),
+	}
+	if strings.TrimSpace(c.QuiURL) != "" {
+		lines = append(lines, fmt.Sprintf("qui_url: %s", strings.TrimSpace(c.QuiURL)))
+	}
+	if strings.TrimSpace(c.QuiKey) != "" {
+		lines = append(lines, fmt.Sprintf("qui_apikey: %s", strings.TrimSpace(c.QuiKey)))
+	}
+	if strings.TrimSpace(c.QuiClientName) != "" && c.QuiClientName != "Uplink" {
+		lines = append(lines, fmt.Sprintf("qui_client_name: %s", strings.TrimSpace(c.QuiClientName)))
 	}
 	if c.TMDBKey != "" {
 		lines = append(lines, fmt.Sprintf("tmdb_apikey: %s", strings.TrimSpace(c.TMDBKey)))
@@ -236,6 +268,16 @@ func (c *Config) Save() error {
 			lines = append(lines, "  "+line)
 		}
 	}
+	if len(c.QuiClientKeys) > 0 {
+		encoded, err := json.Marshal(c.QuiClientKeys)
+		if err != nil {
+			return err
+		}
+		lines = append(lines, "qui_client_keys: |")
+		for _, line := range strings.Split(string(encoded), "\n") {
+			lines = append(lines, "  "+line)
+		}
+	}
 	for _, line := range lines {
 		if _, err := writer.WriteString(line + "\n"); err != nil {
 			return err
@@ -271,8 +313,24 @@ func parseConfig(data []byte, cfg *Config) error {
 			} else {
 				cfg.UploadAssistantEntries = entries
 			}
-		case "tmdb_root_ca":
-			cfg.TMDBRootCA = normalizeMultilineValue(joined)
+		case "qui_client_keys":
+			if strings.TrimSpace(joined) == "" {
+				cfg.QuiClientKeys = nil
+				break
+			}
+			var parsed map[string]string
+			if err := json.Unmarshal([]byte(joined), &parsed); err != nil {
+				blockErr = fmt.Errorf("parse qui client keys: %w", err)
+				break
+			}
+			if cfg.QuiClientKeys == nil {
+				cfg.QuiClientKeys = make(map[int]string, len(parsed))
+			}
+			for key, value := range parsed {
+				if id, err := strconv.Atoi(key); err == nil {
+					cfg.QuiClientKeys[id] = value
+				}
+			}
 		}
 		blockKey = ""
 		blockLines = blockLines[:0]
@@ -320,6 +378,14 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.ProwlarrURL = value
 		case "prowlarr_apikey":
 			cfg.ProwlarrKey = value
+		case "qui_url":
+			cfg.QuiURL = value
+		case "qui_apikey":
+			cfg.QuiKey = value
+		case "qui_client_name":
+			if value != "" {
+				cfg.QuiClientName = value
+			}
 		case "tmdb_apikey":
 			cfg.TMDBKey = value
 		case "tmdb_root_ca":
@@ -368,6 +434,21 @@ func parseConfig(data []byte, cfg *Config) error {
 			cfg.UploadAssistantEntries = entries
 		case "upload_assistant_user_args":
 			cfg.UploadAssistantUserArgs = value
+		case "qui_client_keys":
+			if value == "" {
+				cfg.QuiClientKeys = nil
+				break
+			}
+			var parsed map[string]string
+			if err := json.Unmarshal([]byte(value), &parsed); err != nil {
+				return fmt.Errorf("parse qui client keys: %w", err)
+			}
+			cfg.QuiClientKeys = make(map[int]string, len(parsed))
+			for key, v := range parsed {
+				if id, err := strconv.Atoi(key); err == nil {
+					cfg.QuiClientKeys[id] = v
+				}
+			}
 		}
 	}
 	flushBlock()

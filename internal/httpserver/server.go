@@ -16,6 +16,7 @@ import (
 	"github.com/dsrtusr88/uplink-go/internal/mediainfo"
 	"github.com/dsrtusr88/uplink-go/internal/omdb"
 	"github.com/dsrtusr88/uplink-go/internal/prowlarr"
+	"github.com/dsrtusr88/uplink-go/internal/qui"
 	"github.com/dsrtusr88/uplink-go/internal/radarr"
 	"github.com/dsrtusr88/uplink-go/internal/tmdb"
 	"github.com/dsrtusr88/uplink-go/internal/uploadassistant"
@@ -30,6 +31,7 @@ const (
 
 	radarrStatusCacheTTL   = 30 * time.Second
 	prowlarrStatusCacheTTL = 30 * time.Second
+	quiStatusCacheTTL      = 30 * time.Second
 
 	uploadAssistantScanTTL = 2 * time.Hour
 )
@@ -45,6 +47,7 @@ type Server struct {
 	cfg   *config.Config
 	rad   *radarr.Client
 	prowl *prowlarr.Client
+	qui   *qui.Client
 	meta  *analyze.Service
 	mi    *mediainfo.Runner
 
@@ -72,6 +75,11 @@ type Server struct {
 	prowlarrStatusCached time.Time
 	prowlarrStatusOK     bool
 	prowlarrStatusMsg    string
+
+	quiStatusMu     sync.Mutex
+	quiStatusCached time.Time
+	quiStatusOK     bool
+	quiStatusMsg    string
 
 	uaRunner  *uploadassistant.Runner
 	uaScanner *uploadassistant.Scanner
@@ -180,6 +188,8 @@ func (s *Server) registerRoutes() {
 	s.router.Handle("/api/upload-assistant/jobs", methodHandler(http.MethodPost, s.handleUploadAssistantJobStart))
 	s.router.Handle("/api/upload-assistant/jobs/", http.HandlerFunc(s.handleUploadAssistantJobRoutes))
 	s.router.Handle("/api/prowlarr/indexers", methodHandler(http.MethodGet, s.handleProwlarrIndexers))
+	s.router.Handle("/api/prowlarr/downloadclients", methodHandler(http.MethodGet, s.handleProwlarrDownloadClients))
+	s.router.Handle("/api/qui/instances", methodHandler(http.MethodGet, s.handleQuiInstances))
 	s.router.Handle("/healthz", methodHandler(http.MethodGet, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -216,6 +226,12 @@ func (s *Server) prowlarrClient() *prowlarr.Client {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.prowl
+}
+
+func (s *Server) quiClient() *qui.Client {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.qui
 }
 
 func (s *Server) analyzer() *analyze.Service {
@@ -269,6 +285,7 @@ func (s *Server) updateConfig(update func(cfg *config.Config)) error {
 func (s *Server) rebuildIntegrationsLocked() {
 	s.rad = nil
 	s.prowl = nil
+	s.qui = nil
 	s.meta = nil
 	s.mi = nil
 
@@ -283,6 +300,12 @@ func (s *Server) rebuildIntegrationsLocked() {
 	s.prowlarrStatusOK = false
 	s.prowlarrStatusMsg = ""
 	s.prowlarrStatusMu.Unlock()
+
+	s.quiStatusMu.Lock()
+	s.quiStatusCached = time.Time{}
+	s.quiStatusOK = false
+	s.quiStatusMsg = ""
+	s.quiStatusMu.Unlock()
 
 	s.mediaInfoCacheMu.Lock()
 	s.mediaInfoCache = make(map[string]mediaInfoCacheEntry)
@@ -307,6 +330,15 @@ func (s *Server) rebuildIntegrationsLocked() {
 			log.Printf("prowlarr: %v", err)
 		} else {
 			s.prowl = client
+		}
+	}
+
+	if s.cfg.QuiURL != "" && s.cfg.QuiKey != "" {
+		client, err := qui.NewClient(s.cfg.QuiURL, s.cfg.QuiKey)
+		if err != nil {
+			log.Printf("qui: %v", err)
+		} else {
+			s.qui = client
 		}
 	}
 
@@ -453,6 +485,123 @@ func (s *Server) testProwlarr(ctx context.Context, force bool) (bool, string) {
 
 	if ok {
 		return true, msg
+	}
+	return false, msg
+}
+
+func (s *Server) ensureQuiClientKey(ctx context.Context, instance qui.Instance) (string, string) {
+	if instance.ID <= 0 {
+		return "", "Qui instance is missing an identifier."
+	}
+
+	cfg := s.configCopy()
+	baseURL := strings.TrimSpace(cfg.QuiURL)
+	if cfg.QuiClientKeys != nil {
+		if key := strings.TrimSpace(cfg.QuiClientKeys[instance.ID]); key != "" {
+			proxyPath := "/proxy/" + key
+			proxyURL := qui.ProxyURLWithInstance(baseURL, proxyPath, instance.ID)
+			return proxyURL, ""
+		}
+	}
+
+	client := s.quiClient()
+	if client == nil {
+		return "", "Qui is not configured."
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	name := strings.TrimSpace(cfg.QuiClientName)
+	if name == "" {
+		name = "Uplink"
+	}
+
+	resp, err := client.CreateClientAPIKey(ctx, name, instance.ID)
+	if err != nil {
+		return "", err.Error()
+	}
+
+	key := strings.TrimSpace(resp.Key)
+	if key == "" {
+		return "", "Qui returned an empty client key."
+	}
+
+	proxyPath := strings.TrimSpace(resp.ProxyURL)
+	if proxyPath == "" {
+		proxyPath = "/proxy/" + key
+	}
+	proxyURL := qui.ProxyURLWithInstance(baseURL, proxyPath, instance.ID)
+
+	warn := ""
+	if err := s.updateConfig(func(cfg *config.Config) {
+		if cfg.QuiClientKeys == nil {
+			cfg.QuiClientKeys = make(map[int]string)
+		}
+		cfg.QuiClientKeys[instance.ID] = key
+	}); err != nil {
+		log.Printf("qui: persist client key: %v", err)
+		warn = "Saved a new client key but failed to persist it: " + err.Error()
+	}
+
+	return proxyURL, warn
+}
+
+func (s *Server) testQui(ctx context.Context, force bool) (bool, string) {
+	client := s.quiClient()
+	if client == nil {
+		return false, "Qui is not configured."
+	}
+
+	if !force {
+		s.quiStatusMu.Lock()
+		cached := !s.quiStatusCached.IsZero() && time.Since(s.quiStatusCached) < quiStatusCacheTTL
+		if cached {
+			ok := s.quiStatusOK
+			msg := s.quiStatusMsg
+			s.quiStatusMu.Unlock()
+			return ok, msg
+		}
+		s.quiStatusMu.Unlock()
+	}
+
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	instances, err := client.Instances(reqCtx)
+	ok := err == nil
+	msg := ""
+	if ok {
+		msg = fmt.Sprintf("Connected to Qui (%d instance", len(instances))
+		if len(instances) != 1 {
+			msg += "s"
+		}
+		msg += ")"
+	} else {
+		// Try a health check to provide a clearer error when possible.
+		if healthErr := client.Health(reqCtx); healthErr != nil {
+			msg = healthErr.Error()
+		} else if err != nil {
+			msg = err.Error()
+		}
+	}
+
+	s.quiStatusMu.Lock()
+	s.quiStatusCached = time.Now()
+	s.quiStatusOK = ok
+	s.quiStatusMsg = msg
+	s.quiStatusMu.Unlock()
+
+	if ok {
+		return true, msg
+	}
+	if msg == "" {
+		msg = "Failed to contact Qui."
 	}
 	return false, msg
 }
