@@ -52,6 +52,7 @@ type moviesCollection struct {
 	Message                 string
 	AdultCount              int
 	MetadataConfigured      bool
+	MediaInfoAvailable      bool
 	Progress                progressState
 	QueueDepth              int
 	RadarrBaseURL           string
@@ -68,8 +69,6 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	collection.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
 	analyzer := s.analyzer()
 	collection.MetadataConfigured = analyzer != nil
-
-	allowQueue := analyzer != nil && !s.isLibrarySyncPaused()
 
 	collection.UploadAssistantEnabled = s.uaRunner != nil && cfg.UploadAssistantEnabled
 	if collection.UploadAssistantEnabled {
@@ -105,7 +104,8 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	}
 	collection.RadarrAvailable = err == nil
 	movies, hidden := filterRadarrMovies(movies, cfg)
-	mediaInfoScan := s.populateMediaInfos(ctx, movies, false)
+	allowQueue := analyzer != nil && !s.isLibrarySyncPaused()
+	mediaInfoScan := s.populateMediaInfos(ctx, movies, allowQueue)
 	collection.MediaInfoAvailable = mediaInfoScan.RunnerAvailable
 	filterMessage := ""
 	if hidden > 0 {
