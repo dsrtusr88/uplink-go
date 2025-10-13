@@ -1,16 +1,17 @@
 package httpserver
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
-	"errors"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
-	"strconv"
-	"strings"
+        "bufio"
+        "bytes"
+        "encoding/json"
+        "errors"
+        "fmt"
+        "log"
+        "os"
+        "path/filepath"
+        "runtime"
+        "strconv"
+        "strings"
 
 	"github.com/dsrtusr88/uplink-go/internal/config"
 )
@@ -101,7 +102,16 @@ type uploadAssistantBuilderSection struct {
 
 var uploadAssistantBuilderSections = loadUploadAssistantBuilderSections()
 
-var uploadAssistantExampleConfigPath = filepath.Join("third_party", "upload-assistant", "data", "example-config.py")
+var uploadAssistantBasePath = computeUploadAssistantBasePath()
+var uploadAssistantTrackerAliases = loadUploadAssistantTrackerAliases()
+
+func computeUploadAssistantBasePath() string {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		return filepath.Join("third_party", "upload-assistant")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(filename), "..", "..", "third_party", "upload-assistant"))
+}
 
 func loadUploadAssistantBuilderSections() []uploadAssistantBuilderSection {
 	sections, err := parseUploadAssistantExampleConfig()
@@ -113,7 +123,8 @@ func loadUploadAssistantBuilderSections() []uploadAssistantBuilderSection {
 }
 
 func parseUploadAssistantExampleConfig() ([]uploadAssistantBuilderSection, error) {
-	file, err := os.Open(uploadAssistantExampleConfigPath)
+	path := filepath.Join(uploadAssistantBasePath, "data", "example-config.py")
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open example config: %w", err)
 	}
@@ -126,13 +137,175 @@ func parseUploadAssistantExampleConfig() ([]uploadAssistantBuilderSection, error
 		lineNo++
 		line := scanner.Text()
 		if err := parser.consume(line, lineNo); err != nil {
-			return nil, fmt.Errorf("parse %s line %d: %w", uploadAssistantExampleConfigPath, lineNo, err)
+			return nil, fmt.Errorf("parse example config line %d: %w", lineNo, err)
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("scan example config: %w", err)
 	}
 	return parser.builderSections(), nil
+}
+
+func loadUploadAssistantTrackerAliases() map[string]string {
+	path := filepath.Join(uploadAssistantBasePath, "README.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		log.Printf("upload assistant builder: read readme: %v", err)
+		return nil
+	}
+	aliases, err := parseUploadAssistantReadmeTrackers(data)
+	if err != nil {
+		log.Printf("upload assistant builder: parse tracker aliases: %v", err)
+		return nil
+	}
+	return aliases
+}
+
+func parseUploadAssistantReadmeTrackers(data []byte) (map[string]string, error) {
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	inTable := false
+	aliases := make(map[string]string)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !inTable {
+			if strings.HasPrefix(line, "## Supported Sites") {
+				inTable = true
+			}
+			continue
+		}
+		if line == "" {
+			if len(aliases) > 0 {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "## ") {
+			break
+		}
+		if !strings.HasPrefix(line, "|") {
+			continue
+		}
+		if strings.Contains(line, "|-") {
+			continue
+		}
+
+		cells := strings.Split(line, "|")
+		for i := 1; i+1 < len(cells); i += 2 {
+			name := strings.TrimSpace(cells[i])
+			code := strings.TrimSpace(cells[i+1])
+			if name == "" || code == "" {
+				continue
+			}
+			if strings.EqualFold(name, "Name") || strings.EqualFold(code, "Acronym") {
+				continue
+			}
+			normalized := normalizeTrackerCode(name)
+			if normalized == "" {
+				continue
+			}
+			aliases[normalized] = strings.ToUpper(code)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scan readme: %w", err)
+	}
+	if len(aliases) == 0 {
+		return nil, errors.New("no tracker aliases found")
+	}
+	return aliases, nil
+}
+
+func canonicalTrackerCode(raw string) string {
+	normalized := normalizeTrackerCode(raw)
+	if normalized == "" {
+		return ""
+	}
+	if aliases := uploadAssistantTrackerAliases; len(aliases) > 0 {
+		if code, ok := aliases[normalized]; ok {
+			return strings.ToUpper(strings.TrimSpace(code))
+		}
+		bestCode := ""
+		bestDistance := 3
+		if len([]rune(normalized)) >= 5 {
+			for name, code := range aliases {
+				distance := limitedLevenshtein(normalized, name, 2)
+				if distance > 2 {
+					continue
+				}
+				if distance < bestDistance {
+					bestDistance = distance
+					bestCode = code
+					continue
+				}
+				if distance == bestDistance && distance <= 2 {
+					if strings.Compare(strings.ToUpper(strings.TrimSpace(code)), strings.ToUpper(strings.TrimSpace(bestCode))) < 0 {
+						bestCode = code
+					}
+				}
+			}
+			if bestCode != "" {
+				return strings.ToUpper(strings.TrimSpace(bestCode))
+			}
+		}
+	}
+	return ""
+}
+
+func limitedLevenshtein(a, b string, limit int) int {
+	if limit < 0 {
+		limit = 0
+	}
+	ar := []rune(a)
+	br := []rune(b)
+	if diff := len(ar) - len(br); diff < 0 {
+		diff = -diff
+		if diff > limit {
+			return limit + 1
+		}
+	} else if diff > limit {
+		return limit + 1
+	}
+
+	prev := make([]int, len(br)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+
+	for i := 1; i <= len(ar); i++ {
+		current := make([]int, len(br)+1)
+		current[0] = i
+		minVal := current[0]
+		for j := 1; j <= len(br); j++ {
+			cost := 0
+			if ar[i-1] != br[j-1] {
+				cost = 1
+			}
+			deletion := prev[j] + 1
+			insertion := current[j-1] + 1
+			substitution := prev[j-1] + cost
+			value := deletion
+			if insertion < value {
+				value = insertion
+			}
+			if substitution < value {
+				value = substitution
+			}
+			current[j] = value
+			if value < minVal {
+				minVal = value
+			}
+		}
+		if minVal > limit {
+			return limit + 1
+		}
+		prev = current
+	}
+
+	if prev[len(br)] > limit {
+		return limit + 1
+	}
+	return prev[len(br)]
 }
 
 type exampleConfigParser struct {

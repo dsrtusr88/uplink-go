@@ -497,14 +497,37 @@ func matchProwlarrIndexer(idx prowlarr.Indexer, section *uploadAssistantBuilderS
 		if candidate == "" {
 			continue
 		}
-		for i := range section.Subsections {
-			name := strings.ToUpper(strings.TrimSpace(section.Subsections[i].Name))
-			if name == candidate {
-				return name, &section.Subsections[i]
-			}
+		if subsection := findTrackerSubsection(section, candidate); subsection != nil {
+			return candidate, subsection
+		}
+	}
+	for _, candidate := range candidates {
+		code := canonicalTrackerCode(candidate)
+		if code == "" {
+			continue
+		}
+		if subsection := findTrackerSubsection(section, code); subsection != nil {
+			return code, subsection
 		}
 	}
 	return "", nil
+}
+
+func findTrackerSubsection(section *uploadAssistantBuilderSection, code string) *uploadAssistantBuilderSubsection {
+	if section == nil {
+		return nil
+	}
+	normalized := strings.ToUpper(strings.TrimSpace(code))
+	if normalized == "" {
+		return nil
+	}
+	for i := range section.Subsections {
+		name := strings.ToUpper(strings.TrimSpace(section.Subsections[i].Name))
+		if name == normalized {
+			return &section.Subsections[i]
+		}
+	}
+	return nil
 }
 
 func prowlarrCandidateCodes(idx prowlarr.Indexer) []string {
@@ -534,6 +557,11 @@ func prowlarrCandidateCodes(idx prowlarr.Indexer) []string {
 	return out
 }
 
+var trackerRuneFold = map[rune]rune{
+	'ã': 'a',
+	'Ã': 'a',
+}
+
 func normalizeTrackerCode(raw string) string {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -541,6 +569,9 @@ func normalizeTrackerCode(raw string) string {
 	}
 	var b strings.Builder
 	for _, r := range raw {
+		if folded, ok := trackerRuneFold[r]; ok {
+			r = folded
+		}
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			b.WriteRune(unicode.ToUpper(r))
 		}
