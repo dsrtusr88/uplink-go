@@ -497,14 +497,37 @@ func matchProwlarrIndexer(idx prowlarr.Indexer, section *uploadAssistantBuilderS
 		if candidate == "" {
 			continue
 		}
-		for i := range section.Subsections {
-			name := strings.ToUpper(strings.TrimSpace(section.Subsections[i].Name))
-			if name == candidate {
-				return name, &section.Subsections[i]
-			}
+		if subsection := findTrackerSubsection(section, candidate); subsection != nil {
+			return candidate, subsection
+		}
+	}
+	for _, candidate := range candidates {
+		code := canonicalTrackerCode(candidate)
+		if code == "" {
+			continue
+		}
+		if subsection := findTrackerSubsection(section, code); subsection != nil {
+			return code, subsection
 		}
 	}
 	return "", nil
+}
+
+func findTrackerSubsection(section *uploadAssistantBuilderSection, code string) *uploadAssistantBuilderSubsection {
+	if section == nil {
+		return nil
+	}
+	normalized := strings.ToUpper(strings.TrimSpace(code))
+	if normalized == "" {
+		return nil
+	}
+	for i := range section.Subsections {
+		name := strings.ToUpper(strings.TrimSpace(section.Subsections[i].Name))
+		if name == normalized {
+			return &section.Subsections[i]
+		}
+	}
+	return nil
 }
 
 func prowlarrCandidateCodes(idx prowlarr.Indexer) []string {

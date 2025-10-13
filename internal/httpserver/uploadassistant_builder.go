@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -101,7 +102,16 @@ type uploadAssistantBuilderSection struct {
 
 var uploadAssistantBuilderSections = loadUploadAssistantBuilderSections()
 
-var uploadAssistantExampleConfigPath = filepath.Join("third_party", "upload-assistant", "data", "example-config.py")
+var uploadAssistantBasePath = computeUploadAssistantBasePath()
+var uploadAssistantTrackerAliases = loadUploadAssistantTrackerAliases()
+
+func computeUploadAssistantBasePath() string {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		return filepath.Join("third_party", "upload-assistant")
+	}
+	return filepath.Clean(filepath.Join(filepath.Dir(filename), "..", "..", "third_party", "upload-assistant"))
+}
 
 func loadUploadAssistantBuilderSections() []uploadAssistantBuilderSection {
 	sections, err := parseUploadAssistantExampleConfig()
@@ -113,7 +123,8 @@ func loadUploadAssistantBuilderSections() []uploadAssistantBuilderSection {
 }
 
 func parseUploadAssistantExampleConfig() ([]uploadAssistantBuilderSection, error) {
-	file, err := os.Open(uploadAssistantExampleConfigPath)
+	path := filepath.Join(uploadAssistantBasePath, "data", "example-config.py")
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open example config: %w", err)
 	}
@@ -126,13 +137,96 @@ func parseUploadAssistantExampleConfig() ([]uploadAssistantBuilderSection, error
 		lineNo++
 		line := scanner.Text()
 		if err := parser.consume(line, lineNo); err != nil {
-			return nil, fmt.Errorf("parse %s line %d: %w", uploadAssistantExampleConfigPath, lineNo, err)
+			return nil, fmt.Errorf("parse example config line %d: %w", lineNo, err)
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("scan example config: %w", err)
 	}
 	return parser.builderSections(), nil
+}
+
+func loadUploadAssistantTrackerAliases() map[string]string {
+	path := filepath.Join(uploadAssistantBasePath, "README.md")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		log.Printf("upload assistant builder: read readme: %v", err)
+		return nil
+	}
+	aliases, err := parseUploadAssistantReadmeTrackers(data)
+	if err != nil {
+		log.Printf("upload assistant builder: parse tracker aliases: %v", err)
+		return nil
+	}
+	return aliases
+}
+
+func parseUploadAssistantReadmeTrackers(data []byte) (map[string]string, error) {
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	inTable := false
+	aliases := make(map[string]string)
+
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if !inTable {
+			if strings.HasPrefix(line, "## Supported Sites") {
+				inTable = true
+			}
+			continue
+		}
+		if line == "" {
+			if len(aliases) > 0 {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "## ") {
+			break
+		}
+		if !strings.HasPrefix(line, "|") {
+			continue
+		}
+		if strings.Contains(line, "|-") {
+			continue
+		}
+
+		cells := strings.Split(line, "|")
+		for i := 1; i+1 < len(cells); i += 2 {
+			name := strings.TrimSpace(cells[i])
+			code := strings.TrimSpace(cells[i+1])
+			if name == "" || code == "" {
+				continue
+			}
+			if strings.EqualFold(name, "Name") || strings.EqualFold(code, "Acronym") {
+				continue
+			}
+			normalized := normalizeTrackerCode(name)
+			if normalized == "" {
+				continue
+			}
+			aliases[normalized] = strings.ToUpper(code)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scan readme: %w", err)
+	}
+	if len(aliases) == 0 {
+		return nil, errors.New("no tracker aliases found")
+	}
+	return aliases, nil
+}
+
+func canonicalTrackerCode(raw string) string {
+	normalized := normalizeTrackerCode(raw)
+	if normalized == "" {
+		return ""
+	}
+	if aliases := uploadAssistantTrackerAliases; len(aliases) > 0 {
+		if code, ok := aliases[normalized]; ok {
+			return strings.ToUpper(strings.TrimSpace(code))
+		}
+	}
+	return ""
 }
 
 type exampleConfigParser struct {
