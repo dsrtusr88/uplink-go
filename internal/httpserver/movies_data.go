@@ -294,6 +294,15 @@ func evaluateBHDCompliance(movie radarr.Movie) trackerStatus {
 		return trackerStatus{Tracker: "BHD", Status: trackerStatusFail, Reason: "Resolution below 720p."}
 	}
 
+	english, known := hasEnglishAudio(file)
+	if !known {
+		status.Reason = "Audio language metadata is unavailable."
+		return status
+	}
+	if !english {
+		return trackerStatus{Tracker: "BHD", Status: trackerStatusFail, Reason: "English audio is required for BHD uploads."}
+	}
+
 	return trackerStatus{Tracker: "BHD", Status: trackerStatusPass}
 }
 
@@ -328,6 +337,15 @@ func evaluateATHCompliance(movie radarr.Movie) trackerStatus {
 	}
 	if resolution < 480 {
 		return trackerStatus{Tracker: "ATH", Status: trackerStatusFail, Reason: "Resolution below 480p."}
+	}
+
+	english, known := hasEnglishAudio(file)
+	if !known {
+		status.Reason = "Audio language metadata is unavailable."
+		return status
+	}
+	if !english {
+		return trackerStatus{Tracker: "ATH", Status: trackerStatusFail, Reason: "English audio is required for ATH uploads."}
 	}
 
 	return trackerStatus{Tracker: "ATH", Status: trackerStatusPass}
@@ -387,6 +405,103 @@ func isBannedReleaseGroup(group string) bool {
 	}
 	_, found := banned[strings.ToLower(strings.TrimSpace(group))]
 	return found
+}
+
+func hasEnglishAudio(file radarr.MovieFile) (bool, bool) {
+	langs := collectAudioLanguages(file)
+	if len(langs) == 0 {
+		return false, false
+	}
+	for _, lang := range langs {
+		if isEnglishLanguage(lang) {
+			return true, true
+		}
+	}
+	return false, true
+}
+
+func collectAudioLanguages(file radarr.MovieFile) []string {
+	seen := make(map[string]struct{})
+	var langs []string
+
+	add := func(raw string) {
+		cleaned := cleanLanguageName(raw)
+		if cleaned == "" {
+			return
+		}
+		if _, ok := seen[cleaned]; ok {
+			return
+		}
+		seen[cleaned] = struct{}{}
+		langs = append(langs, cleaned)
+	}
+
+	for _, lang := range file.Languages {
+		add(lang.Name)
+	}
+
+	for _, token := range splitLanguageTokens(file.MediaInfo.AudioLanguages) {
+		add(token)
+	}
+
+	return langs
+}
+
+func cleanLanguageName(raw string) string {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return ""
+	}
+
+	if idx := strings.IndexAny(trimmed, "(["); idx >= 0 {
+		trimmed = strings.TrimSpace(trimmed[:idx])
+	}
+	trimmed = strings.Trim(trimmed, "-:.")
+	if trimmed == "" {
+		return ""
+	}
+	return trimmed
+}
+
+func splitLanguageTokens(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+
+	tokens := strings.FieldsFunc(raw, func(r rune) bool {
+		switch r {
+		case ',', '/', '|', '&', '+', ';', '\n', '\r':
+			return true
+		}
+		return false
+	})
+
+	if len(tokens) == 0 {
+		return []string{raw}
+	}
+	return tokens
+}
+
+func isEnglishLanguage(lang string) bool {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if lang == "" {
+		return false
+	}
+
+	if strings.Contains(lang, "english") {
+		return true
+	}
+
+	switch lang {
+	case "en", "eng":
+		return true
+	}
+
+	if strings.HasPrefix(lang, "en-") {
+		return true
+	}
+
+	return false
 }
 
 func paginateMovies(rows []movieRow, page, perPage int) ([]movieRow, int, int) {

@@ -129,16 +129,25 @@ type QualityRevision struct {
 
 // MediaInfo surfaces a subset of the technical metadata Radarr records.
 type MediaInfo struct {
-	Container         string  `json:"container"`
-	VideoCodec        string  `json:"videoCodec"`
-	VideoDynamicRange string  `json:"videoDynamicRange"`
-	Width             int     `json:"width"`
-	Height            int     `json:"height"`
-	AudioFormat       string  `json:"audioFormat"`
-	AudioCodec        string  `json:"audioCodec"`
-	AudioChannels     float64 `json:"audioChannels"`
-	AudioLanguages    string  `json:"audioLanguages"`
-	Subtitles         string  `json:"subtitles"`
+	Container             string  `json:"container"`
+	VideoCodec            string  `json:"videoCodec"`
+	VideoDynamicRange     string  `json:"videoDynamicRange"`
+	VideoDynamicRangeType string  `json:"videoDynamicRangeType"`
+	VideoBitDepth         int     `json:"videoBitDepth"`
+	VideoBitrate          int64   `json:"videoBitrate"`
+	VideoFps              float64 `json:"videoFps"`
+	Width                 int     `json:"width"`
+	Height                int     `json:"height"`
+	Resolution            string  `json:"resolution"`
+	RunTime               string  `json:"runTime"`
+	ScanType              string  `json:"scanType"`
+	AudioFormat           string  `json:"audioFormat"`
+	AudioCodec            string  `json:"audioCodec"`
+	AudioBitrate          int64   `json:"audioBitrate"`
+	AudioChannels         float64 `json:"audioChannels"`
+	AudioStreamCount      int     `json:"audioStreamCount"`
+	AudioLanguages        string  `json:"audioLanguages"`
+	Subtitles             string  `json:"subtitles"`
 }
 
 // Language represents a language entry associated with the movie file.
