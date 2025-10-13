@@ -97,6 +97,9 @@ func (s *Server) populateMediaInfos(ctx context.Context, movies []radarr.Movie) 
 		if !movie.HasFile || movie.MovieFile.ID == 0 {
 			continue
 		}
+		if !needsMediaInfoScan(movie.MovieFile) {
+			continue
+		}
 		summary.Attempted = true
 		info, err := s.lookupMediaInfo(ctx, *movie)
 		if err != nil {
@@ -329,4 +332,19 @@ func mergeMediaInfo(primary, fallback radarr.MediaInfo) radarr.MediaInfo {
 		merged.Subtitles = primary.Subtitles
 	}
 	return merged
+}
+
+func needsMediaInfoScan(file radarr.MovieFile) bool {
+	if file.ID == 0 {
+		return false
+	}
+
+	hasResolution := file.Quality.Quality.Resolution > 0 || file.MediaInfo.Height > 0 || file.MediaInfo.Width > 0
+	hasLanguages := len(file.Languages) > 0 || strings.TrimSpace(file.MediaInfo.AudioLanguages) != ""
+
+	if hasResolution && hasLanguages {
+		return false
+	}
+
+	return true
 }

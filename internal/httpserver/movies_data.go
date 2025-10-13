@@ -439,7 +439,14 @@ func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []ra
 		} else {
 			mediainfoStatus.Reason = "MediaInfo metadata missing for all files."
 		}
-	case scan.Successes == 0:
+	case !scan.Attempted:
+		mediainfoStatus.Status = trackerStatusPass
+		if missingInfo > 0 {
+			mediainfoStatus.Reason = fmt.Sprintf("%d file(s) missing MediaInfo metadata.", missingInfo)
+		} else {
+			mediainfoStatus.Reason = "MediaInfo metadata already provided by Radarr."
+		}
+	case scan.Attempted && scan.Successes == 0:
 		mediainfoStatus.Status = trackerStatusFail
 		if failureCount > 0 {
 			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo scan failed for %d file(s).", failureCount)
