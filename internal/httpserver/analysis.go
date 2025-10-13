@@ -76,8 +76,14 @@ func (a *analysisCoordinator) worker(s *Server) {
 	limiter := time.NewTicker(analysisRateWindow)
 	defer limiter.Stop()
 	for job := range a.jobs {
-		start := time.Now()
+		if !a.waitForResume(s) {
+			return
+		}
 		<-limiter.C
+		if !a.waitForResume(s) {
+			return
+		}
+		start := time.Now()
 
 		analyzer := s.analyzer()
 		if analyzer == nil {
@@ -95,6 +101,46 @@ func (a *analysisCoordinator) worker(s *Server) {
 		a.complete(job.id, res, nil)
 		a.recordJobDuration(time.Since(start))
 	}
+}
+
+func (a *analysisCoordinator) waitForResume(s *Server) bool {
+	if s == nil {
+		return true
+	}
+	if !s.isLibrarySyncPaused() {
+		return true
+	}
+
+	updates := a.Subscribe()
+	if updates == nil {
+		return !s.isLibrarySyncPaused()
+	}
+	defer a.Unsubscribe(updates)
+
+	var done <-chan struct{}
+	if s.syncCtx != nil {
+		done = s.syncCtx.Done()
+	}
+
+	for s.isLibrarySyncPaused() {
+		if done == nil {
+			if _, ok := <-updates; !ok {
+				return false
+			}
+			continue
+		}
+
+		select {
+		case <-done:
+			return false
+		case _, ok := <-updates:
+			if !ok {
+				return false
+			}
+		}
+	}
+
+	return true
 }
 
 func (a *analysisCoordinator) recordJobDuration(d time.Duration) {
