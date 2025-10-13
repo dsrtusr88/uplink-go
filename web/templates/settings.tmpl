@@ -82,6 +82,36 @@
 </div>
 {{end}}
 
+{{define "settings.prowlarr"}}
+<div class="card" id="prowlarr-settings">
+    <form method="post" action="/settings?section=prowlarr">
+        <input type="hidden" name="section" value="prowlarr">
+        <h2>Prowlarr</h2>
+        <p class="muted">Connect Uplink to Prowlarr so tracker presets can be imported automatically.</p>
+        <div class="form-grid">
+            <div>
+                <label for="prowlarr_url">Prowlarr URL</label>
+                <input type="text" id="prowlarr_url" name="prowlarr_url" value="{{.ProwlarrURL}}" placeholder="http://localhost:9696">
+            </div>
+            <div>
+                <label for="prowlarr_apikey">Prowlarr API Key</label>
+                <input type="text" id="prowlarr_apikey" name="prowlarr_apikey" value="{{.ProwlarrKey}}" placeholder="Paste your API key">
+            </div>
+        </div>
+        <div class="muted" style="margin:12px 0;">
+            {{if .ProwlarrMessage}}
+            <strong>{{if .ProwlarrConnected}}Connected{{else}}Status{{end}}:</strong> {{.ProwlarrMessage}}
+            {{else}}
+            Provide the base URL and API key from Prowlarr's Settings &raquo; General page.
+            {{end}}
+        </div>
+        <div style="margin-top:24px; display:flex; gap:16px;">
+            <input type="submit" value="Save &amp; Test">
+        </div>
+    </form>
+</div>
+{{end}}
+
 {{define "settings.uploadAssistant"}}
 <div class="card" id="upload-assistant-settings">
     <form method="post" action="/settings?section=upload-assistant">
@@ -126,73 +156,121 @@
                 <p class="muted">The TMDB API key above is reused automatically as <code>DEFAULT.tmdb_api</code> unless you override it here.</p>
             </div>
             <div class="ua-builder" id="ua-builder">
-                <h4 style="margin:0 0 8px;">Start from example-config.py</h4>
-                <p class="muted" style="margin:0 0 12px;">Presets are parsed from the bundled Upload Assistant example configuration and grouped for quick selection.</p>
-                <div class="ua-builder-sections">
-                    {{range .UploadAssistantBuilder}}
-                    <details class="ua-builder-section">
-                        <summary>
-                            <span>{{.Label}}</span>
-                            {{if .Description}}<span class="muted"> &ndash; {{.Description}}</span>{{end}}
-                        </summary>
-                        {{if .Entries}}
-                        <div class="ua-builder-entries">
-                            {{range .Entries}}
-                            <div class="ua-builder-entry">
-                                <div class="ua-builder-entry-label">
-                                    <code>{{.Section}}{{if .Subsection}}.{{.Subsection}}{{end}}.{{.Key}}</code>
-                                    <span class="muted">{{.Type.Label}} &bull; Default: <code>{{.DefaultDisplay}}</code></span>
-                                    {{if .Help}}<p class="muted ua-builder-entry-help">{{.Help}}</p>{{end}}
+                <div class="ua-stepper" id="ua-stepper">
+                    <h4 style="margin:0 0 8px;">Guided builder</h4>
+                    <p class="muted" style="margin:0 0 12px;">Select a section, optional tracker, and field to add entries sourced directly from <code>example-config.py</code>.</p>
+                    <div class="ua-stepper-grid">
+                        <div>
+                            <label for="ua-step-section">Section</label>
+                            <select id="ua-step-section"></select>
+                        </div>
+                        <div>
+                            <label for="ua-step-subsection">Tracker / subsection</label>
+                            <select id="ua-step-subsection"></select>
+                        </div>
+                        <div id="ua-step-key-wrapper">
+                            <label for="ua-step-key">Field</label>
+                            <select id="ua-step-key"></select>
+                        </div>
+                    </div>
+                    <div id="ua-step-single" class="ua-step-panel ua-hidden">
+                        <div class="ua-step-field">
+                            <div><strong>Type:</strong> <span id="ua-step-type">&mdash;</span></div>
+                            <div><strong>Default:</strong> <code id="ua-step-default">&mdash;</code></div>
+                            <p id="ua-step-help" class="muted"></p>
+                        </div>
+                        <div class="button-group" style="margin-top:12px;">
+                            <button type="button" class="button-secondary button-small" id="ua-step-add">Add field</button>
+                        </div>
+                    </div>
+                    <div id="ua-step-multi" class="ua-step-panel ua-hidden">
+                        <p class="muted" style="margin:12px 0;">Choose which tracker settings to add. Defaults from <code>example-config.py</code> are shown for quick editing after insertion.</p>
+                        <div id="ua-step-multi-list" class="ua-step-multi-list"></div>
+                        <div class="button-group" style="margin-top:12px; gap:8px;">
+                            <button type="button" class="button-secondary button-small" id="ua-step-select-all">Select all</button>
+                            <button type="button" class="button-secondary button-small" id="ua-step-add-multi">Add selected fields</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="ua-builder-presets">
+                    <h4 style="margin:20px 0 8px;">Browse presets from example-config.py</h4>
+                    <p class="muted" style="margin:0 0 12px;">Expand a section to add individual entries manually.</p>
+                    <div class="ua-builder-sections">
+                        {{range .UploadAssistantBuilder}}
+                        <details class="ua-builder-section">
+                            <summary>
+                                <span>{{.Label}}</span>
+                                {{if .Description}}<span class="muted"> &ndash; {{.Description}}</span>{{end}}
+                            </summary>
+                            {{if .Entries}}
+                            <div class="ua-builder-entries">
+                                {{range .Entries}}
+                                <div class="ua-builder-entry">
+                                    <div class="ua-builder-entry-label">
+                                        <code>{{.Section}}{{if .Subsection}}.{{.Subsection}}{{end}}.{{.Key}}</code>
+                                        <span class="muted">{{.Type.Label}} &bull; Default: <code>{{.DefaultDisplay}}</code></span>
+                                        {{if .Help}}<p class="muted ua-builder-entry-help">{{.Help}}</p>{{end}}
+                                    </div>
+                                    <div>
+                                        <button type="button" class="button-secondary button-small ua-builder-add"
+                                            data-section="{{.Section}}"
+                                            data-subsection="{{.Subsection}}"
+                                            data-key="{{.Key}}"
+                                            data-type="{{.Type}}"
+                                            data-value="{{.Value}}"
+                                            data-values='{{.ValuesJSON}}'
+                                        >Add</button>
+                                    </div>
                                 </div>
-                                <div>
-                                    <button type="button" class="button-secondary button-small ua-builder-add"
-                                        data-section="{{.Section}}"
-                                        data-subsection="{{.Subsection}}"
-                                        data-key="{{.Key}}"
-                                        data-type="{{.Type}}"
-                                        data-value="{{.Value}}"
-                                        data-values='{{.ValuesJSON}}'
-                                    >Add</button>
-                                </div>
+                                {{end}}
                             </div>
                             {{end}}
-                        </div>
-                        {{end}}
-                        {{if .Subsections}}
-                        <div class="ua-builder-subsections">
-                            {{range .Subsections}}
-                            <details class="ua-builder-subsection">
-                                <summary>
-                                    <span>{{.Name}}</span>
-                                    {{if .Description}}<span class="muted"> &ndash; {{.Description}}</span>{{end}}
-                                </summary>
-                                <div class="ua-builder-entries">
-                                    {{range .Entries}}
-                                    <div class="ua-builder-entry">
-                                        <div class="ua-builder-entry-label">
-                                            <code>{{.Section}}.{{.Subsection}}.{{.Key}}</code>
-                                            <span class="muted">{{.Type.Label}} &bull; Default: <code>{{.DefaultDisplay}}</code></span>
-                                            {{if .Help}}<p class="muted ua-builder-entry-help">{{.Help}}</p>{{end}}
+                            {{if .Subsections}}
+                            <div class="ua-builder-subsections">
+                                {{range .Subsections}}
+                                <details class="ua-builder-subsection">
+                                    <summary>
+                                        <span>{{.Name}}</span>
+                                        {{if .Description}}<span class="muted"> &ndash; {{.Description}}</span>{{end}}
+                                    </summary>
+                                    <div class="ua-builder-entries">
+                                        {{range .Entries}}
+                                        <div class="ua-builder-entry">
+                                            <div class="ua-builder-entry-label">
+                                                <code>{{.Section}}.{{.Subsection}}.{{.Key}}</code>
+                                                <span class="muted">{{.Type.Label}} &bull; Default: <code>{{.DefaultDisplay}}</code></span>
+                                                {{if .Help}}<p class="muted ua-builder-entry-help">{{.Help}}</p>{{end}}
+                                            </div>
+                                            <div>
+                                                <button type="button" class="button-secondary button-small ua-builder-add"
+                                                    data-section="{{.Section}}"
+                                                    data-subsection="{{.Subsection}}"
+                                                    data-key="{{.Key}}"
+                                                    data-type="{{.Type}}"
+                                                    data-value="{{.Value}}"
+                                                    data-values='{{.ValuesJSON}}'
+                                                >Add</button>
+                                            </div>
                                         </div>
-                                        <div>
-                                            <button type="button" class="button-secondary button-small ua-builder-add"
-                                                data-section="{{.Section}}"
-                                                data-subsection="{{.Subsection}}"
-                                                data-key="{{.Key}}"
-                                                data-type="{{.Type}}"
-                                                data-value="{{.Value}}"
-                                                data-values='{{.ValuesJSON}}'
-                                            >Add</button>
-                                        </div>
+                                        {{end}}
                                     </div>
-                                    {{end}}
-                                </div>
-                            </details>
+                                </details>
+                                {{end}}
+                            </div>
                             {{end}}
-                        </div>
+                        </details>
                         {{end}}
-                    </details>
-                    {{end}}
+                    </div>
+                </div>
+                <div class="ua-prowlarr" id="ua-prowlarr">
+                    <h4 style="margin:20px 0 8px;">Trackers from Prowlarr</h4>
+                    <p class="muted" style="margin:0 0 12px;">Fetch configured Prowlarr indexers and pre-fill tracker entries automatically.</p>
+                    <div class="button-group" style="margin-bottom:12px; gap:8px;">
+                        <button type="button" class="button-secondary button-small" id="ua-prowlarr-refresh">Refresh from Prowlarr</button>
+                        <button type="button" class="button-secondary button-small" id="ua-prowlarr-defaults">Apply to <code>default_trackers</code></button>
+                    </div>
+                    <div id="ua-prowlarr-status" class="muted" style="min-height:20px;"></div>
+                    <div id="ua-prowlarr-list" class="ua-prowlarr-list"></div>
                 </div>
             </div>
         </div>
@@ -272,6 +350,7 @@
                 </div>
             </div>
         </template>
+        <script type="application/json" id="ua-builder-data">{{.UploadAssistantBuilderJSON}}</script>
         <div style="margin-top:24px; display:flex; gap:16px;">
             <input type="submit" value="Save">
         </div>
@@ -282,6 +361,49 @@
             const nextIndexInput = document.getElementById('ua-next-index');
             const template = document.getElementById('ua-entry-template');
             const builder = document.getElementById('ua-builder');
+            const prowlarrRoot = document.getElementById('ua-prowlarr');
+            const prowlarrList = document.getElementById('ua-prowlarr-list');
+            const prowlarrStatus = document.getElementById('ua-prowlarr-status');
+            const prowlarrRefresh = document.getElementById('ua-prowlarr-refresh');
+            const prowlarrDefaults = document.getElementById('ua-prowlarr-defaults');
+            const builderDataEl = document.getElementById('ua-builder-data');
+            const stepper = document.getElementById('ua-stepper');
+            const stepSection = document.getElementById('ua-step-section');
+            const stepSubsection = document.getElementById('ua-step-subsection');
+            const stepKeyWrapper = document.getElementById('ua-step-key-wrapper');
+            const stepKey = document.getElementById('ua-step-key');
+            const stepSingle = document.getElementById('ua-step-single');
+            const stepMulti = document.getElementById('ua-step-multi');
+            const stepType = document.getElementById('ua-step-type');
+            const stepDefault = document.getElementById('ua-step-default');
+            const stepHelp = document.getElementById('ua-step-help');
+            const stepAdd = document.getElementById('ua-step-add');
+            const stepAddMulti = document.getElementById('ua-step-add-multi');
+            const stepSelectAll = document.getElementById('ua-step-select-all');
+            const stepMultiList = document.getElementById('ua-step-multi-list');
+            let prowlarrData = null;
+            let builderData = [];
+
+            const typeLabels = {
+                string: 'String',
+                bool: 'Boolean',
+                int: 'Integer',
+                float: 'Float',
+                list: 'List',
+                none: 'None',
+            };
+
+            if (builderDataEl) {
+                try {
+                    const parsed = JSON.parse(builderDataEl.textContent || '[]');
+                    if (Array.isArray(parsed)) {
+                        builderData = parsed;
+                    }
+                } catch (err) {
+                    builderData = [];
+                }
+            }
+
             if (!container || !template) {
                 return;
             }
@@ -291,6 +413,13 @@
                 nextIndex = container.children.length;
             }
             nextIndexInput.value = String(nextIndex);
+
+            const normalizeKey = function (value) {
+                if (!value) {
+                    return '';
+                }
+                return String(value).trim().toUpperCase();
+            };
 
             const toggleRow = function (row) {
                 const select = row.querySelector('.ua-type-select');
@@ -333,6 +462,41 @@
                 toggleRow(row);
             };
 
+            const applyInitialValues = function (row, initial) {
+                if (!row || !initial) {
+                    return;
+                }
+                const sectionInput = row.querySelector('input[name$="_section"]');
+                const subsectionInput = row.querySelector('input[name$="_subsection"]');
+                const keyInput = row.querySelector('input[name$="_key"]');
+                const typeSelect = row.querySelector('.ua-type-select');
+                const valueInput = row.querySelector('.ua-value-input');
+                const listInput = row.querySelector('.ua-list-input');
+
+                if (sectionInput && Object.prototype.hasOwnProperty.call(initial, 'section')) {
+                    sectionInput.value = initial.section || '';
+                }
+                if (subsectionInput && Object.prototype.hasOwnProperty.call(initial, 'subsection')) {
+                    subsectionInput.value = initial.subsection || '';
+                }
+                if (keyInput && Object.prototype.hasOwnProperty.call(initial, 'key')) {
+                    keyInput.value = initial.key || '';
+                }
+                if (typeSelect && initial.type) {
+                    typeSelect.value = initial.type;
+                }
+                toggleRow(row);
+                if (listInput && Array.isArray(initial.values) && initial.type === 'list') {
+                    listInput.value = initial.values.join('\n');
+                }
+                if (valueInput && Object.prototype.hasOwnProperty.call(initial, 'value') && initial.type !== 'list') {
+                    valueInput.value = initial.value || '';
+                }
+                if (initial.type === 'none' && valueInput) {
+                    valueInput.value = '';
+                }
+            };
+
             const createRow = function (initial) {
                 const fragment = template.content.cloneNode(true);
                 const row = fragment.querySelector('.ua-entry');
@@ -352,47 +516,447 @@
                     el.setAttribute('name', name);
                 });
 
-                const sectionInput = row.querySelector('[name="ua_entry_' + currentIndex + '_section"]');
-                const subsectionInput = row.querySelector('[name="ua_entry_' + currentIndex + '_subsection"]');
-                const keyInput = row.querySelector('[name="ua_entry_' + currentIndex + '_key"]');
-                const typeSelect = row.querySelector('[name="ua_entry_' + currentIndex + '_type"]');
-                const valueInput = row.querySelector('[name="ua_entry_' + currentIndex + '_value"]');
-                const listInput = row.querySelector('[name="ua_entry_' + currentIndex + '_list"]');
-
-                if (initial && typeSelect && initial.type) {
-                    typeSelect.value = initial.type;
-                }
-
                 container.appendChild(row);
                 wireRow(row);
-
                 if (initial) {
-                    if (sectionInput) {
-                        sectionInput.value = initial.section || '';
-                    }
-                    if (subsectionInput) {
-                        subsectionInput.value = initial.subsection || '';
-                    }
-                    if (keyInput) {
-                        keyInput.value = initial.key || '';
-                    }
-                    if (typeSelect && initial.type) {
-                        typeSelect.value = initial.type;
-                    }
-                    toggleRow(row);
-                    if (initial.type === 'list') {
-                        if (listInput) {
-                            listInput.value = (initial.values || []).join('\n');
-                        }
-                    } else if (valueInput) {
-                        if (initial.type === 'none') {
-                            valueInput.value = '';
-                        } else if (Object.prototype.hasOwnProperty.call(initial, 'value')) {
-                            valueInput.value = initial.value;
-                        }
-                    }
+                    applyInitialValues(row, initial);
                 }
                 return row;
+            };
+
+            const findRow = function (section, subsection, key) {
+                const targetSection = normalizeKey(section);
+                const targetSubsection = normalizeKey(subsection);
+                const targetKey = normalizeKey(key);
+                if (!targetSection || !targetKey) {
+                    return null;
+                }
+                const rows = container.querySelectorAll('.ua-entry');
+                for (let i = 0; i < rows.length; i += 1) {
+                    const row = rows[i];
+                    const sectionInput = row.querySelector('input[name$="_section"]');
+                    const subsectionInput = row.querySelector('input[name$="_subsection"]');
+                    const keyInput = row.querySelector('input[name$="_key"]');
+                    if (normalizeKey(sectionInput && sectionInput.value) !== targetSection) {
+                        continue;
+                    }
+                    if (normalizeKey(keyInput && keyInput.value) !== targetKey) {
+                        continue;
+                    }
+                    if (normalizeKey(subsectionInput && subsectionInput.value) !== targetSubsection) {
+                        continue;
+                    }
+                    return row;
+                }
+                return null;
+            };
+
+            const ensureRow = function (initial) {
+                if (!initial) {
+                    return null;
+                }
+                const existing = findRow(initial.section, initial.subsection, initial.key);
+                if (existing) {
+                    applyInitialValues(existing, initial);
+                    return existing;
+                }
+                return createRow(initial);
+            };
+
+            const builderEntryToInitial = function (entry) {
+                if (!entry) {
+                    return null;
+                }
+                const typeValue = entry && entry.type ? String(entry.type) : 'string';
+                const initial = {
+                    section: entry.section || '',
+                    subsection: entry.subsection || '',
+                    key: entry.key || '',
+                    type: typeValue,
+                    value: entry.value || '',
+                    values: Array.isArray(entry.values) ? entry.values.slice() : [],
+                };
+                if (initial.type === 'none') {
+                    initial.value = '';
+                }
+                return initial;
+            };
+
+            const parseTrackerCodes = function (value) {
+                if (!value) {
+                    return [];
+                }
+                return value.split(',').map(function (item) {
+                    return item.trim().toUpperCase();
+                }).filter(function (item) {
+                    return item !== '';
+                });
+            };
+
+            const updateDefaultTrackersWithCode = function (code) {
+                const normalized = normalizeKey(code);
+                if (!normalized) {
+                    return;
+                }
+                const row = ensureRow({ section: 'TRACKERS', subsection: '', key: 'default_trackers', type: 'string' });
+                if (!row) {
+                    return;
+                }
+                const valueInput = row.querySelector('.ua-value-input');
+                if (!valueInput) {
+                    return;
+                }
+                const existing = parseTrackerCodes(valueInput.value);
+                if (existing.indexOf(normalized) === -1) {
+                    existing.push(normalized);
+                    valueInput.value = existing.join(', ');
+                }
+            };
+
+            const setDefaultTrackers = function (codes) {
+                if (!Array.isArray(codes) || codes.length === 0) {
+                    return;
+                }
+                const normalized = codes.map(function (code) {
+                    return normalizeKey(code);
+                }).filter(function (item) {
+                    return item !== '';
+                });
+                if (normalized.length === 0) {
+                    return;
+                }
+                const row = ensureRow({ section: 'TRACKERS', subsection: '', key: 'default_trackers', type: 'string', value: normalized.join(', ') });
+                if (!row) {
+                    return;
+                }
+                const valueInput = row.querySelector('.ua-value-input');
+                if (valueInput) {
+                    valueInput.value = normalized.join(', ');
+                }
+            };
+
+            const setProwlarrStatus = function (message, kind) {
+                if (!prowlarrStatus) {
+                    return;
+                }
+                prowlarrStatus.innerHTML = message || '';
+                prowlarrStatus.setAttribute('data-kind', kind || '');
+            };
+
+            const builderAddEntry = function (entry) {
+                const initial = builderEntryToInitial(entry);
+                if (!initial) {
+                    return;
+                }
+                ensureRow(initial);
+            };
+
+            const builderAddEntries = function (entries) {
+                if (!Array.isArray(entries) || entries.length === 0) {
+                    return;
+                }
+                entries.forEach(builderAddEntry);
+            };
+
+            const renderProwlarrEntries = function (tracker) {
+                if (!tracker || !prowlarrList) {
+                    return;
+                }
+                const wrapper = document.createElement('div');
+                wrapper.className = 'ua-prowlarr-item';
+                const header = document.createElement('div');
+                header.className = 'ua-prowlarr-header';
+                const title = document.createElement('strong');
+                title.textContent = tracker.name + ' (' + tracker.code + ')';
+                header.appendChild(title);
+                if (tracker.entries && tracker.entries.length > 0) {
+                    const addBtn = document.createElement('button');
+                    addBtn.type = 'button';
+                    addBtn.className = 'button-secondary button-small';
+                    addBtn.textContent = 'Add to config';
+                    addBtn.addEventListener('click', function () {
+                        builderAddEntries(tracker.entries);
+                        updateDefaultTrackersWithCode(tracker.code);
+                        setProwlarrStatus('Added ' + tracker.entries.length + ' fields for ' + tracker.name + '.', 'success');
+                    });
+                    header.appendChild(addBtn);
+                }
+                wrapper.appendChild(header);
+                if (tracker.entries && tracker.entries.length > 0) {
+                    const list = document.createElement('ul');
+                    list.className = 'ua-prowlarr-fields';
+                    tracker.entries.forEach(function (entry) {
+                        const item = document.createElement('li');
+                        const code = entry.section + (entry.subsection ? '.' + entry.subsection : '') + '.' + entry.key;
+                        const defaultText = entry.default ? ' &bull; Default: <code>' + entry.default + '</code>' : '';
+                        const helpText = entry.help ? '<p class="muted">' + entry.help + '</p>' : '';
+                        item.innerHTML = '<code>' + code + '</code> &mdash; <span class="muted">' + entry.type + '</span>' + defaultText + helpText;
+                        list.appendChild(item);
+                    });
+                    wrapper.appendChild(list);
+                } else {
+                    const empty = document.createElement('p');
+                    empty.className = 'muted';
+                    empty.textContent = 'No matching fields found in example-config.py.';
+                    wrapper.appendChild(empty);
+                }
+                prowlarrList.appendChild(wrapper);
+            };
+
+            const fetchProwlarr = function () {
+                if (!prowlarrList) {
+                    return;
+                }
+                prowlarrList.innerHTML = '';
+                setProwlarrStatus('Contacting Prowlarr&hellip;', 'loading');
+                fetch('/api/prowlarr/indexers', { method: 'GET' })
+                    .then(function (resp) {
+                        if (!resp.ok) {
+                            throw new Error('Failed to reach Prowlarr (' + resp.status + ').');
+                        }
+                        return resp.json();
+                    })
+                    .then(function (data) {
+                        prowlarrData = data || null;
+                        if (!data || !Array.isArray(data.trackers) || data.trackers.length === 0) {
+                            setProwlarrStatus('Prowlarr is reachable but no tracker presets were matched.', 'warning');
+                            return;
+                        }
+                        prowlarrList.innerHTML = '';
+                        data.trackers.forEach(renderProwlarrEntries);
+                        let message = 'Fetched ' + data.trackers.length + ' tracker preset';
+                        if (data.trackers.length !== 1) {
+                            message += 's';
+                        }
+                        if (Array.isArray(data.unmatched) && data.unmatched.length > 0) {
+                            message += '. Skipped: ' + data.unmatched.join(', ');
+                        }
+                        setProwlarrStatus(message + '.', 'success');
+                    })
+                    .catch(function (err) {
+                        if (prowlarrList) {
+                            prowlarrList.innerHTML = '';
+                        }
+                        prowlarrData = null;
+                        setProwlarrStatus(err && err.message ? err.message : 'Failed to contact Prowlarr.', 'error');
+                    });
+            };
+
+            const populateSections = function () {
+                if (!stepSection) {
+                    return;
+                }
+                stepSection.innerHTML = '';
+                builderData.forEach(function (section, idx) {
+                    const opt = document.createElement('option');
+                    opt.value = section.id || section.label || 'section-' + idx;
+                    opt.textContent = section.label || section.id || ('Section ' + (idx + 1));
+                    opt.setAttribute('data-index', String(idx));
+                    stepSection.appendChild(opt);
+                });
+            };
+
+            const selectedSection = function () {
+                if (!stepSection) {
+                    return null;
+                }
+                const selected = stepSection.options[stepSection.selectedIndex];
+                if (!selected) {
+                    return null;
+                }
+                const idx = parseInt(selected.getAttribute('data-index') || '-1', 10);
+                if (Number.isNaN(idx) || !builderData[idx]) {
+                    return null;
+                }
+                return builderData[idx];
+            };
+
+            const populateSubsections = function () {
+                if (!stepSubsection) {
+                    return;
+                }
+                const section = selectedSection();
+                stepSubsection.innerHTML = '';
+                if (!section) {
+                    return;
+                }
+                const noneOption = document.createElement('option');
+                noneOption.value = '';
+                noneOption.textContent = section.label ? 'No subsection' : 'None';
+                noneOption.setAttribute('data-index', '-1');
+                stepSubsection.appendChild(noneOption);
+
+                if (Array.isArray(section.subsections)) {
+                    section.subsections.forEach(function (sub, idx) {
+                        const opt = document.createElement('option');
+                        opt.value = sub.name || 'sub-' + idx;
+                        opt.textContent = sub.name || ('Tracker ' + (idx + 1));
+                        opt.setAttribute('data-index', String(idx));
+                        stepSubsection.appendChild(opt);
+                    });
+                }
+            };
+
+            const selectedSubsection = function () {
+                if (!stepSubsection) {
+                    return null;
+                }
+                const section = selectedSection();
+                if (!section || !Array.isArray(section.subsections)) {
+                    return null;
+                }
+                const selected = stepSubsection.options[stepSubsection.selectedIndex];
+                if (!selected) {
+                    return null;
+                }
+                const idx = parseInt(selected.getAttribute('data-index') || '-1', 10);
+                if (Number.isNaN(idx) || idx < 0 || !section.subsections[idx]) {
+                    return null;
+                }
+                return section.subsections[idx];
+            };
+
+            const populateKeys = function () {
+                if (!stepKey || !stepKeyWrapper) {
+                    return;
+                }
+                const section = selectedSection();
+                const subsection = selectedSubsection();
+                stepKey.innerHTML = '';
+                if (!section) {
+                    stepKeyWrapper.classList.add('ua-hidden');
+                    return;
+                }
+                if (subsection) {
+                    stepKeyWrapper.classList.add('ua-hidden');
+                    return;
+                }
+                if (!Array.isArray(section.entries) || section.entries.length === 0) {
+                    stepKeyWrapper.classList.add('ua-hidden');
+                    return;
+                }
+                section.entries.forEach(function (entry, idx) {
+                    const opt = document.createElement('option');
+                    opt.value = entry.key || 'entry-' + idx;
+                    opt.textContent = entry.key || ('Field ' + (idx + 1));
+                    opt.setAttribute('data-index', String(idx));
+                    stepKey.appendChild(opt);
+                });
+                stepKeyWrapper.classList.remove('ua-hidden');
+            };
+
+            const selectedKeyEntry = function () {
+                const section = selectedSection();
+                if (!section || !Array.isArray(section.entries)) {
+                    return null;
+                }
+                if (!stepKey) {
+                    return null;
+                }
+                const selected = stepKey.options[stepKey.selectedIndex];
+                if (!selected) {
+                    return null;
+                }
+                const idx = parseInt(selected.getAttribute('data-index') || '-1', 10);
+                if (Number.isNaN(idx) || idx < 0 || !section.entries[idx]) {
+                    return null;
+                }
+                return section.entries[idx];
+            };
+
+            const renderSingleEntry = function () {
+                if (!stepSingle) {
+                    return;
+                }
+                const entry = selectedKeyEntry();
+                if (!entry) {
+                    stepSingle.classList.add('ua-hidden');
+                    return;
+                }
+                const typeLabel = entry.typeLabel || typeLabels[String(entry.type)] || entry.type || 'string';
+                const defaultDisplay = entry.defaultDisplay || entry.value || 'None';
+                stepType.textContent = typeLabel || 'string';
+                stepDefault.textContent = defaultDisplay;
+                if (entry.help) {
+                    stepHelp.textContent = entry.help;
+                    stepHelp.classList.remove('ua-hidden');
+                } else {
+                    stepHelp.textContent = '';
+                    stepHelp.classList.add('ua-hidden');
+                }
+                stepSingle.classList.remove('ua-hidden');
+                stepMulti.classList.add('ua-hidden');
+            };
+
+            const renderMultiEntries = function () {
+                if (!stepMulti || !stepMultiList) {
+                    return;
+                }
+                const subsection = selectedSubsection();
+                if (!subsection || !Array.isArray(subsection.entries) || subsection.entries.length === 0) {
+                    stepMulti.classList.add('ua-hidden');
+                    return;
+                }
+                stepMultiList.innerHTML = '';
+                subsection.entries.forEach(function (entry, idx) {
+                    const row = document.createElement('label');
+                    row.className = 'ua-step-multi-row';
+                    const checkbox = document.createElement('input');
+                    checkbox.type = 'checkbox';
+                    checkbox.checked = true;
+                    checkbox.setAttribute('data-index', String(idx));
+                    row.appendChild(checkbox);
+                    const content = document.createElement('div');
+                    content.className = 'ua-step-multi-content';
+                    const code = entry.section + (entry.subsection ? '.' + entry.subsection : '') + '.' + entry.key;
+                    const typeLabel = entry.typeLabel || typeLabels[String(entry.type)] || entry.type || 'string';
+                    const title = document.createElement('div');
+                    title.innerHTML = '<code>' + code + '</code> &ndash; <span class="muted">' + (typeLabel || 'string') + '</span>';
+                    content.appendChild(title);
+                    const defaultLine = document.createElement('div');
+                    defaultLine.className = 'muted';
+                    const defaultDisplay = entry.defaultDisplay || entry.value || 'None';
+                    defaultLine.innerHTML = 'Default: <code>' + defaultDisplay + '</code>';
+                    content.appendChild(defaultLine);
+                    if (entry.help) {
+                        const helpLine = document.createElement('p');
+                        helpLine.className = 'muted';
+                        helpLine.textContent = entry.help;
+                        content.appendChild(helpLine);
+                    }
+                    row.appendChild(content);
+                    stepMultiList.appendChild(row);
+                });
+                stepMulti.classList.remove('ua-hidden');
+                stepSingle.classList.add('ua-hidden');
+            };
+
+            const refreshStepper = function () {
+                const subsection = selectedSubsection();
+                if (subsection) {
+                    renderMultiEntries();
+                } else {
+                    renderSingleEntry();
+                }
+            };
+
+            const collectSelectedMultiEntries = function () {
+                const subsection = selectedSubsection();
+                if (!subsection || !Array.isArray(subsection.entries)) {
+                    return [];
+                }
+                const entries = [];
+                const checkboxes = stepMultiList ? stepMultiList.querySelectorAll('input[type="checkbox"]') : [];
+                checkboxes.forEach(function (box) {
+                    if (!box.checked) {
+                        return;
+                    }
+                    const idx = parseInt(box.getAttribute('data-index') || '-1', 10);
+                    if (!Number.isNaN(idx) && subsection.entries[idx]) {
+                        entries.push(subsection.entries[idx]);
+                    }
+                });
+                return entries;
             };
 
             Array.prototype.forEach.call(container.querySelectorAll('.ua-entry'), wireRow);
@@ -429,7 +993,7 @@
                         key: addBtn.getAttribute('data-key') || '',
                         type: type,
                         value: addBtn.getAttribute('data-value') || '',
-                        values: [],
+                        values: []
                     };
                     if (type === 'list') {
                         const raw = addBtn.getAttribute('data-values') || '[]';
@@ -450,8 +1014,94 @@
                     createRow(initial);
                 });
             }
+
+            if (stepper && builderData.length > 0) {
+                populateSections();
+                populateSubsections();
+                populateKeys();
+                refreshStepper();
+
+                stepSection.addEventListener('change', function () {
+                    populateSubsections();
+                    populateKeys();
+                    refreshStepper();
+                });
+
+                stepSubsection.addEventListener('change', function () {
+                    populateKeys();
+                    refreshStepper();
+                });
+
+                if (stepKey) {
+                    stepKey.addEventListener('change', function () {
+                        refreshStepper();
+                    });
+                }
+
+                if (stepAdd) {
+                    stepAdd.addEventListener('click', function (evt) {
+                        evt.preventDefault();
+                        const entry = selectedKeyEntry();
+                        if (!entry) {
+                            return;
+                        }
+                        builderAddEntry(entry);
+                    });
+                }
+
+                if (stepAddMulti) {
+                    stepAddMulti.addEventListener('click', function (evt) {
+                        evt.preventDefault();
+                        const entries = collectSelectedMultiEntries();
+                        if (entries.length === 0) {
+                            return;
+                        }
+                        builderAddEntries(entries);
+                        const subsection = selectedSubsection();
+                        if (subsection && subsection.name) {
+                            updateDefaultTrackersWithCode(subsection.name);
+                        }
+                    });
+                }
+
+                if (stepSelectAll) {
+                    stepSelectAll.addEventListener('click', function (evt) {
+                        evt.preventDefault();
+                        const checkboxes = stepMultiList ? stepMultiList.querySelectorAll('input[type="checkbox"]') : [];
+                        checkboxes.forEach(function (box) {
+                            box.checked = true;
+                        });
+                    });
+                }
+            }
+
+            if (prowlarrRefresh) {
+                prowlarrRefresh.addEventListener('click', function (evt) {
+                    evt.preventDefault();
+                    fetchProwlarr();
+                });
+            }
+
+            if (prowlarrDefaults) {
+                prowlarrDefaults.addEventListener('click', function (evt) {
+                    evt.preventDefault();
+                    if (!prowlarrData || !Array.isArray(prowlarrData.codes) || prowlarrData.codes.length === 0) {
+                        setProwlarrStatus('Fetch trackers from Prowlarr before applying defaults.', 'warning');
+                        return;
+                    }
+                    setDefaultTrackers(prowlarrData.codes);
+                    setProwlarrStatus('Updated default_trackers with ' + prowlarrData.codes.length + ' entries.', 'success');
+                });
+            }
+
+            if (prowlarrRoot) {
+                fetchProwlarr();
+            }
         });
         </script>
+
+
+
     </form>
 </div>
 {{end}}
@@ -474,6 +1124,8 @@
 {{define "settings.content"}}
 {{if eq .ActiveSection "upload-assistant"}}
     {{template "settings.uploadAssistant" .}}
+{{else if eq .ActiveSection "prowlarr"}}
+    {{template "settings.prowlarr" .}}
 {{else if eq .ActiveSection "config-builder"}}
     {{template "settings.builder" .}}
 {{else if eq .ActiveSection "user-args"}}
