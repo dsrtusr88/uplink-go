@@ -143,3 +143,28 @@ func TestHandleMoviesPagination(t *testing.T) {
 		t.Fatalf("page 2 missing preserved filter: %s", secondStr)
 	}
 }
+
+func TestSettingsTemplateRendersUploadAssistantJSON(t *testing.T) {
+	tpl, err := template.ParseGlob(filepath.Join("..", "..", "web", "templates", "*.tmpl"))
+	if err != nil {
+		t.Fatalf("parse templates: %v", err)
+	}
+
+	data := settingsPageData{
+		Title:                   "Settings",
+		UploadAssistantUserArgs: "{\n  \"entries\": []\n}",
+	}
+
+	var buf bytes.Buffer
+	if err := tpl.ExecuteTemplate(&buf, "settings.content", data); err != nil {
+		t.Fatalf("execute template: %v", err)
+	}
+
+	html := buf.String()
+	if !strings.Contains(html, "placeholder='{\"entries\": []}'") {
+		t.Fatalf("settings template missing JSON placeholder: %s", html)
+	}
+	if !strings.Contains(html, "&#34;entries&#34;: []") {
+		t.Fatalf("settings template did not HTML-escape user args content: %s", html)
+	}
+}
