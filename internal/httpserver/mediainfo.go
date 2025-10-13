@@ -29,6 +29,10 @@ type mediaInfoScanSummary struct {
 	Failures        map[int]error
 }
 
+var inspectMediaInfo = func(runner *mediainfo.Runner, ctx context.Context, path string) (radarr.MediaInfo, error) {
+	return runner.Inspect(ctx, path)
+}
+
 func (s *Server) mediaInfoRunner() *mediainfo.Runner {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -133,7 +137,13 @@ func (s *Server) lookupMediaInfo(ctx context.Context, movie radarr.Movie) (radar
 		}
 		return info, nil
 	}
-	info, runErr := runner.Inspect(ctx, path)
+	scanCtx := ctx
+	if scanCtx == nil {
+		scanCtx = context.Background()
+	} else {
+		scanCtx = context.WithoutCancel(scanCtx)
+	}
+	info, runErr := inspectMediaInfo(runner, scanCtx, path)
 	s.storeMediaInfoCache(key, info, runErr)
 	return info, runErr
 }
