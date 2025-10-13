@@ -21,7 +21,7 @@ type Settings struct {
 
 // FromConfig hydrates Settings from the persisted application config, applying defaults
 // when values are missing.
-func FromConfig(cfg config.Config) Settings {
+func FromConfig(cfg config.Config) (Settings, error) {
 	python := strings.TrimSpace(cfg.UploadAssistantPython)
 	if python == "" {
 		python = config.DefaultUploadAssistantPython
@@ -30,13 +30,17 @@ func FromConfig(cfg config.Config) Settings {
 	if workDir == "" {
 		workDir = config.DefaultUploadAssistantWorkDir
 	}
+	configPy, err := cfg.UploadAssistantConfigPy()
+	if err != nil {
+		return Settings{}, err
+	}
 	return Settings{
 		Enabled:  cfg.UploadAssistantEnabled,
 		Python:   python,
 		WorkDir:  workDir,
-		ConfigPy: cfg.UploadAssistantConfig,
+		ConfigPy: configPy,
 		UserArgs: cfg.UploadAssistantUserArgs,
-	}
+	}, nil
 }
 
 // Validate ensures the configuration is complete when Upload Assistant is enabled.
