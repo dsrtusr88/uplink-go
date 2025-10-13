@@ -148,6 +148,38 @@ func TestBuildTrackerReadinessLocalMediaInfoFailures(t *testing.T) {
 	}
 }
 
+func TestBuildTrackerReadinessLocalMediaInfoPending(t *testing.T) {
+	movies := []radarr.Movie{{
+		ID:      42,
+		TmdbID:  1,
+		HasFile: true,
+		MovieFile: radarr.MovieFile{
+			ID: 1,
+		},
+	}}
+
+	scan := mediaInfoScanSummary{
+		RunnerAvailable: true,
+		Attempted:       true,
+		Pending: map[int]struct{}{
+			42: {},
+		},
+	}
+
+	readiness := buildTrackerReadiness(true, true, movies, scan)
+	if len(readiness) != 2 {
+		t.Fatalf("expected two readiness entries, got %d", len(readiness))
+	}
+	local := readiness[1]
+	if local.Status != trackerStatusUnknown {
+		t.Fatalf("expected unknown status, got %q", local.Status)
+	}
+	expected := "1 MediaInfo scan(s) queued…"
+	if local.Reason != expected {
+		t.Fatalf("unexpected reason: %q", local.Reason)
+	}
+}
+
 type assertError string
 
 func (e assertError) Error() string { return string(e) }

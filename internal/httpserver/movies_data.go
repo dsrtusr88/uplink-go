@@ -157,6 +157,11 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 		if err := mediaInfoScan.Failures[m.ID]; err != nil {
 			row.Warnings = append(row.Warnings, "MediaInfo scan failed: "+err.Error())
 		}
+		if mediaInfoScan.Pending != nil {
+			if _, pending := mediaInfoScan.Pending[m.ID]; pending {
+				row.Warnings = append(row.Warnings, "MediaInfo scan queued…")
+			}
+		}
 
 		if analyzer != nil {
 			fingerprint := analysisFingerprint(m)
@@ -416,6 +421,7 @@ func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []ra
 	}
 
 	failureCount := len(scan.Failures)
+	pendingCount := len(scan.Pending)
 
 	switch {
 	case !scan.RunnerAvailable:
@@ -432,12 +438,15 @@ func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []ra
 		mediainfoStatus.Reason = "No movies returned from Radarr."
 	case totalFiles == 0:
 		mediainfoStatus.Reason = "No movie files available for scanning."
-	case withInfo == 0:
+	case withInfo == 0 && pendingCount == 0 && failureCount == 0:
 		mediainfoStatus.Status = trackerStatusFail
+		mediainfoStatus.Reason = "MediaInfo metadata missing for all files."
+	case pendingCount > 0 && scan.Successes == 0:
+		mediainfoStatus.Status = trackerStatusUnknown
 		if failureCount > 0 {
-			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo scan failed for %d file(s).", failureCount)
+			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo scan failed for %d file(s); %d scan(s) queued…", failureCount, pendingCount)
 		} else {
-			mediainfoStatus.Reason = "MediaInfo metadata missing for all files."
+			mediainfoStatus.Reason = fmt.Sprintf("%d MediaInfo scan(s) queued…", pendingCount)
 		}
 	case !scan.Attempted:
 		mediainfoStatus.Status = trackerStatusPass
@@ -446,7 +455,7 @@ func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []ra
 		} else {
 			mediainfoStatus.Reason = "MediaInfo metadata already provided by Radarr."
 		}
-	case scan.Attempted && scan.Successes == 0:
+	case scan.Successes == 0:
 		mediainfoStatus.Status = trackerStatusFail
 		if failureCount > 0 {
 			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo scan failed for %d file(s).", failureCount)
@@ -460,6 +469,10 @@ func buildTrackerReadiness(metadataConfigured, radarrAvailable bool, movies []ra
 			mediainfoStatus.Reason = fmt.Sprintf("%d file(s) missing MediaInfo metadata; %d scan(s) failed.", missingInfo, failureCount)
 		case failureCount > 0:
 			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo scan failed for %d file(s).", failureCount)
+		case pendingCount > 0 && missingInfo > 0:
+			mediainfoStatus.Reason = fmt.Sprintf("%d file(s) missing MediaInfo metadata; %d scan(s) queued…", missingInfo, pendingCount)
+		case pendingCount > 0:
+			mediainfoStatus.Reason = fmt.Sprintf("MediaInfo metadata available from local scans; %d scan(s) queued…", pendingCount)
 		case missingInfo > 0:
 			mediainfoStatus.Reason = fmt.Sprintf("%d file(s) missing MediaInfo metadata.", missingInfo)
 		default:
