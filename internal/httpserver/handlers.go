@@ -174,6 +174,7 @@ type settingsPageData struct {
 	ProwlarrURL                string
 	ProwlarrKey                string
 	TMDBKey                    string
+	TMDBRootCA                 string
 	OMDBKey                    string
 	IMDbKey                    string
 	MediaInfoPath              string
@@ -274,6 +275,7 @@ func newSettingsPageData(cfg config.Config, entries []config.UploadAssistantEntr
 		ProwlarrURL:                cfg.ProwlarrURL,
 		ProwlarrKey:                cfg.ProwlarrKey,
 		TMDBKey:                    cfg.TMDBKey,
+		TMDBRootCA:                 cfg.TMDBRootCA,
 		OMDBKey:                    cfg.OMDBKey,
 		IMDbKey:                    cfg.IMDbKey,
 		MediaInfoPath:              cfg.MediaInfoPath,
@@ -1840,6 +1842,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 		radarrURL := strings.TrimSpace(r.FormValue("radarr_url"))
 		radarrKey := strings.TrimSpace(r.FormValue("radarr_apikey"))
 		tmdbKey := strings.TrimSpace(r.FormValue("tmdb_apikey"))
+		tmdbRootCA := strings.TrimSpace(r.FormValue("tmdb_root_ca"))
 		omdbKey := strings.TrimSpace(r.FormValue("omdb_apikey"))
 		imdbKey := strings.TrimSpace(r.FormValue("imdb_apikey"))
 		mediaInfoPath := strings.TrimSpace(r.FormValue("mediainfo_path"))
@@ -1853,6 +1856,7 @@ func (s *Server) handleSettingsPost(w http.ResponseWriter, r *http.Request) {
 			cfg.RadarrURL = radarrURL
 			cfg.RadarrKey = radarrKey
 			cfg.TMDBKey = tmdbKey
+			cfg.TMDBRootCA = tmdbRootCA
 			cfg.OMDBKey = omdbKey
 			cfg.IMDbKey = imdbKey
 			cfg.MediaInfoPath = mediaInfoPath

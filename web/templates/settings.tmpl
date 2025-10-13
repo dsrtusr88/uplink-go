@@ -21,6 +21,11 @@
                 <input type="text" id="tmdb_apikey" name="tmdb_apikey" value="{{.TMDBKey}}" placeholder="tmdb api key">
             </div>
             <div>
+                <label for="tmdb_root_ca">TMDB Root CA (PEM file)</label>
+                <input type="text" id="tmdb_root_ca" name="tmdb_root_ca" value="{{.TMDBRootCA}}" placeholder="/path/to/custom-ca.pem">
+                <p class="muted">Optional. Provide a PEM bundle when your network requires a custom certificate authority.</p>
+            </div>
+            <div>
                 <label for="omdb_apikey">OMDb API Key</label>
                 <input type="text" id="omdb_apikey" name="omdb_apikey" value="{{.OMDBKey}}" placeholder="omdb api key (optional)">
             </div>

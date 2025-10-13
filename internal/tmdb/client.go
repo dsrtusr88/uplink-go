@@ -2,6 +2,8 @@ package tmdb
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -90,4 +92,43 @@ func (c *Client) Movie(ctx context.Context, tmdbID int) (*MovieDetails, error) {
 	}
 
 	return &details, nil
+}
+
+// ConfigureRootCAs installs the provided PEM encoded certificates as additional
+// trusted roots for the client's HTTP transport.
+func (c *Client) ConfigureRootCAs(pemData []byte) error {
+	if len(pemData) == 0 {
+		return fmt.Errorf("no PEM data provided")
+	}
+
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	if pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if ok := pool.AppendCertsFromPEM(pemData); !ok {
+		return fmt.Errorf("failed to append custom root CA certificates")
+	}
+
+	base, _ := http.DefaultTransport.(*http.Transport)
+	if base != nil {
+		base = base.Clone()
+	} else {
+		base = &http.Transport{}
+	}
+	if base.TLSClientConfig == nil {
+		base.TLSClientConfig = &tls.Config{}
+	}
+	base.TLSClientConfig.RootCAs = pool
+
+	if c.HTTP == nil {
+		c.HTTP = &http.Client{Timeout: 10 * time.Second}
+	}
+	if c.HTTP.Timeout == 0 {
+		c.HTTP.Timeout = 10 * time.Second
+	}
+	c.HTTP.Transport = base
+	return nil
 }
