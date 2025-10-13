@@ -48,16 +48,17 @@ type movieRow struct {
 }
 
 type moviesCollection struct {
-	Rows               []movieRow
-	Message            string
-	AdultCount         int
-	MetadataConfigured bool
-	MediaInfoAvailable bool
-	Progress           progressState
-	QueueDepth         int
-	RadarrBaseURL      string
-	RadarrAvailable    bool
-	TrackerReadiness   []trackerStatus
+	Rows                    []movieRow
+	Message                 string
+	AdultCount              int
+	MetadataConfigured      bool
+	Progress                progressState
+	QueueDepth              int
+	RadarrBaseURL           string
+	RadarrAvailable         bool
+	TrackerReadiness        []trackerStatus
+	UploadAssistantEnabled  bool
+	UploadAssistantTrackers []string
 }
 
 func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
@@ -67,6 +68,13 @@ func (s *Server) collectMovies(ctx context.Context) (moviesCollection, error) {
 	collection.RadarrBaseURL = strings.TrimRight(strings.TrimSpace(cfg.RadarrURL), "/")
 	analyzer := s.analyzer()
 	collection.MetadataConfigured = analyzer != nil
+
+	allowQueue := analyzer != nil && !s.isLibrarySyncPaused()
+
+	collection.UploadAssistantEnabled = s.uaRunner != nil && cfg.UploadAssistantEnabled
+	if collection.UploadAssistantEnabled {
+		collection.UploadAssistantTrackers = append([]string(nil), s.availableUploadAssistantTrackers()...)
+	}
 
 	movies, stale, err := s.getRadarrMovies(ctx, false)
 	if err != nil {
