@@ -46,6 +46,7 @@ type Server struct {
 	mediaInfoQueue    chan mediaInfoJob
 	mediaInfoQueueMu  sync.Mutex
 	mediaInfoInFlight map[int]struct{}
+	mediaInfoPending  map[int]struct{}
 
 	mu    sync.RWMutex
 	cfg   *config.Config
@@ -190,7 +191,9 @@ func (s *Server) registerRoutes() {
 	}))
 	s.router.Handle("/api/movies/sync/pause", methodHandler(http.MethodPost, s.handleMoviesSyncPause))
 	s.router.Handle("/api/movies/sync/resume", methodHandler(http.MethodPost, s.handleMoviesSyncResume))
-	s.router.Handle("/api/movies/analyze", methodHandler(http.MethodPost, s.handleMovieAnalyze))
+	s.router.Handle("/api/movies/analyze", methodHandler(http.MethodPost, s.handleMovieAnalyzeTMDB))
+	s.router.Handle("/api/movies/analyze/tmdb", methodHandler(http.MethodPost, s.handleMovieAnalyzeTMDB))
+	s.router.Handle("/api/movies/analyze/mediainfo", methodHandler(http.MethodPost, s.handleMovieMediaInfo))
 	s.router.Handle("/api/upload-assistant/ready/scan", methodHandler(http.MethodPost, s.handleUploadAssistantReadyScan))
 	s.router.Handle("/api/upload-assistant/jobs", methodHandler(http.MethodPost, s.handleUploadAssistantJobStart))
 	s.router.Handle("/api/upload-assistant/jobs/", http.HandlerFunc(s.handleUploadAssistantJobRoutes))
